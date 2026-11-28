@@ -115,6 +115,7 @@ export async function releveEurope(){
   try{ const r = await bce('EST/B.EU000A2X2A25.WT'); o.estr = moyMois(r); o.estrDer = r[r.length - 1]; }catch(e){}
   try{ const r = await bce('CISS/D.U2.Z0Z.4F.EC.SS_CIN.IDX'); o.ciss = moyMois(r); o.cissDer = r[r.length - 1]; }catch(e){}
   try{ const r = await bce('MIR/M.FR.B.A2C.A.R.A.2250.EUR.N'); o.immo = Object.fromEntries(r); }catch(e){}
+  try{ const r = await bce('MIR/M.FR.B.L21.A.R.A.2250.EUR.N'); o.depot = Object.fromEntries(r); }catch(e){} // 28/11 : taux des comptes courants des ménages (historique)
   if(!o.ipc && !o.estr && !o.ciss && !o.immo) throw new Error('INSEE et BCE injoignables');
   return o;
 }
