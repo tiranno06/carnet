@@ -217,7 +217,7 @@ try{
     const O = (await lit('mt_or_plus')) || {}; let neuf = false;
     if(!O.bc || Date.now() - O.bc.at > 20*3600000){ try{ O.bc = await releveOrBanques(); neuf = true; }catch(e){ say('or des banques centrales : ' + e.message); } }
     if(!O.etf || Date.now() - O.etf.at > 20*3600000){ try{ O.etf = await releveOrEtf(); neuf = true; }catch(e){ say('or des ETF : ' + e.message); } }
-    if(!O.eu || Date.now() - O.eu.at > 20*3600000){ try{ O.eu = await releveEurope(); neuf = true; }catch(e){ say('Europe (INSEE, BCE) : ' + e.message); } }
+    if(!O.eu || Date.now() - O.eu.at > 20*3600000){ try{ const n = await releveEurope(); if(!n.ipc && O.eu && O.eu.ipc) n.ipc = O.eu.ipc; /* 28/11 : on garde l'ancien indice si l'INSEE ne répond pas */ if(n.errIpc) say('Europe : ' + n.errIpc); O.eu = n; neuf = true; }catch(e){ say('Europe (INSEE, BCE) : ' + e.message); } }
     if(!O.def || Date.now() - O.def.at > 20*3600000){ try{ O.def = await releveDefaillances(); neuf = true; }catch(e){ say('défaillances d\'entreprises : ' + e.message); } }
     // 22/11 : signaux de capitulation du cours « Le marnage » (reprise générale des actions, liquidités des gérants), une fois par jour
     // 22/11 (vérification) : chaque signal à part ; reprise générale une fois par jour ; liquidités des gérants : nouvel essai toutes les 6 h

@@ -110,7 +110,8 @@ async function bce(cle){
 const moyMois = rows => { const S = {}, N = {}; rows.forEach(([d, v]) => { const k = d.slice(0, 7); S[k] = (S[k] || 0) + v; N[k] = (N[k] || 0) + 1; }); const o = {}; Object.keys(S).forEach(k => { o[k] = Math.round(S[k] / N[k] * 10000) / 10000; }); return o; };
 export async function releveEurope(){
   const o = { at: Date.now() };
-  try{ const t = await lire('https://bdm.insee.fr/series/sdmx/data/SERIES_BDM/011814056'); const m = {}; for(const x of t.matchAll(/TIME_PERIOD="(\d{4}-\d{2})" OBS_VALUE="([\d.]+)"/g)) m[x[1]] = +x[2]; if(Object.keys(m).length > 200) o.ipc = m; }catch(e){}
+  // 28/11 : 3 essais, attributs lus dans n'importe quel ordre, et la raison d'un échec est gardée (journal du robot)
+  try{ const t = await lireEssais('https://bdm.insee.fr/series/sdmx/data/SERIES_BDM/011814056'); const m = {}; for(const x of t.matchAll(/<Obs [^>]*TIME_PERIOD="(\d{4}-\d{2})"[^>]*OBS_VALUE="([\d.]+)"/g)) m[x[1]] = +x[2]; if(Object.keys(m).length > 200) o.ipc = m; else o.errIpc = `INSEE : ${Object.keys(m).length} mois lus seulement`; }catch(e){ o.errIpc = 'INSEE : ' + String(e.message || e).slice(0, 60); }
   try{ const r = await bce('EST/B.EU000A2X2A25.WT'); o.estr = moyMois(r); o.estrDer = r[r.length - 1]; }catch(e){}
   try{ const r = await bce('CISS/D.U2.Z0Z.4F.EC.SS_CIN.IDX'); o.ciss = moyMois(r); o.cissDer = r[r.length - 1]; }catch(e){}
   try{ const r = await bce('MIR/M.FR.B.A2C.A.R.A.2250.EUR.N'); o.immo = Object.fromEntries(r); }catch(e){}
