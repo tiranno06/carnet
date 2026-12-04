@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core';
 import { cle, chiffre, dechiffre } from './chiffre.mjs';
 import { vapidKeys, enregistrer, alertes } from './alertes.mjs';
 import { relevePieces, releveSitesUtilisateur, verifierLivraison, releveFraisComparateur, verifierOffres, cleSite, ebayActif, ebayTester, ebayMarche, ebayAppels, ebayQuotaRestant, ebayQuotaAtteint } from './pieces.mjs';
-import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux } from './donnees-plus.mjs';
+import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire } from './donnees-plus.mjs';
 
 const t0 = Date.now();
 const say = m => console.log(`[${Math.round((Date.now()-t0)/1000)} s] ${m}`);
@@ -242,6 +242,12 @@ try{
     if(!O.fomc || Date.now() - (O.fomc.at || 0) > semaine){ try{ O.fomc = await releveFomc(); neuf = true; say(`calendrier de la Fed relu : ${(O.fomc.r || []).length} réunion(s)`); }catch(e){ say('calendrier de la Fed : ' + String(e.message).slice(0, 70)); O.fomc = { ...(O.fomc || {}), at: Date.now() - 6*86400000, err: String(e.message).slice(0, 80) }; neuf = true; } }
     if(!O.taxes || Date.now() - (O.taxes.at || 0) > semaine){ try{ const T = await releveTaxeMetaux(), a = O.taxes; O.taxes = { ...T, change: a && a.taxe != null && (a.taxe !== T.taxe || a.crds !== T.crds) ? { avant: [a.taxe, a.crds], at: Date.now() } : (a && a.change) || null }; neuf = true; say(`taxe sur les métaux relue : ${T.taxe} % + CRDS ${T.crds} %`); }
       catch(e){ say('taxe sur les métaux précieux : ' + String(e.message).slice(0, 70)); O.taxes = { ...(O.taxes || {}), at: Date.now() - 6*86400000, err: String(e.message).slice(0, 80) }; neuf = true; } }
+    // 04/12 : données mensuelles du professeur Shiller (cours, dividendes, bénéfices, CAPE du S&P 500 depuis 1871), une fois par jour : source
+    // d'origine de la cherté de la Bourse américaine (multpl.com, qui les recopiait, ne répond plus au robot)
+    if(!O.shiller || Date.now() - (O.shiller.at || 0) > 20*3600000){ try{ const b64 = await releveShillerFichier();
+        const rows = await page.evaluate(async b => { await ensureXlsx(); const wb = XLSX.read(b, { type: 'base64' }); return XLSX.utils.sheet_to_json(wb.Sheets['Data'] || wb.Sheets[wb.SheetNames[1]], { header: 1, raw: true }); }, b64);
+        O.shiller = shillerLire(rows); neuf = true; const x = O.shiller.m[O.shiller.dernier]; say(`données de Shiller : jusqu'à ${O.shiller.dernier} (CAPE ${x && x[4] != null ? x[4].toFixed(1) : '?'})`); }
+      catch(e){ say('données de Shiller : ' + String(e.message).slice(0, 70)); O.shiller = { ...(O.shiller || {}), at: Date.now() - 14*3600000 }; neuf = true; } }
     // 22/11 (soir) : prix officiels de l'or et de l'argent publiés par deux banques centrales (Pologne, Russie), une fois par jour :
     // référence du contrôle croisé des cours dans l'appli
     if(!O.refm || Date.now() - (O.refm.at || 0) > 20*3600000){ try{ O.refm = await releveRefMetaux(); neuf = true; if(O.refm.err) say('prix officiels des métaux : ' + O.refm.err); }

@@ -585,3 +585,16 @@ export function taxeMetauxLire(html){ const t = String(html).replace(/<[^>]+>/g,
 export async function releveTaxeMetaux(){ const r = taxeMetauxLire(await lire('https://www.douane.gouv.fr/demarche/sacquitter-de-la-taxe-forfaitaire-sur-les-objets-precieux-tfop'));
   if(!(r.taxe > 3 && r.taxe < 30) || !(r.crds >= 0 && r.crds < 3)) throw new Error('taxe sur les métaux précieux : format de la page des douanes changé');
   return { at: Date.now(), ...r }; }
+
+// 04/12 (check-up : multpl.com ne répond plus au robot, la cherté de la Bourse américaine avait 12 jours de retard) : la SOURCE D'ORIGINE,
+// le fichier mensuel du professeur Robert Shiller (inventeur du CAPE), publié sur shillerdata.com (robots autorisés). On lit la page pour
+// trouver le lien du fichier (il change à chaque mise à jour) et on renvoie le fichier en base 64 (lu ensuite avec la bibliothèque de l'appli).
+export async function releveShillerFichier(){ const p = await lire('https://shillerdata.com/'), m = p.match(/(?:https?:)?\/\/[^"' ]+ie_data\.xls[^"' ]*/i);
+  if(!m) throw new Error('lien du fichier introuvable sur shillerdata.com'); const u = m[0].startsWith('//') ? 'https:' + m[0] : m[0];
+  const b = await lire(u, true); if(b.length < 200000) throw new Error('fichier trop petit'); return b.toString('base64'); }
+// lignes du tableur (feuille « Data ») → { m: { 'AAAA-MM': [cours, dividende, bénéfices, prix (CPI), CAPE] } } (null si la case est vide)
+export function shillerLire(rows){ const m = {}, n = x => (typeof x === 'number' && isFinite(x)) ? x : (x !== '' && x != null && isFinite(+x) ? +x : null);
+  for(const r of rows || []){ const d = n(r && r[0]); if(d == null || d < 1870 || d > 2200) continue; const y = Math.floor(d), mo = Math.round((d - y) * 100); if(mo < 1 || mo > 12) continue;
+    const P = n(r[1]); if(!(P > 0)) continue; const q = (x, d) => x == null ? null : Math.round(x * 10**d) / 10**d; m[`${y}-${String(mo).padStart(2, '0')}`] = [q(P, 2), q(n(r[2]), 3), q(n(r[3]), 3), q(n(r[4]), 3), q(n(r[12]), 2)]; }
+  const k = Object.keys(m).sort(); if(k.length < 1500) throw new Error('fichier de Shiller incomplet (' + k.length + ' mois)');
+  return { at: Date.now(), dernier: k[k.length - 1], m }; }
