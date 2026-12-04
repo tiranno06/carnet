@@ -126,15 +126,19 @@ try{
 
   // 1) on remet l'état de l'heure précédente (caches, historiques) avant d'ouvrir l'application
   await page.goto(base + '/vide');
-  await page.evaluate(async snap => {
+  // 04/12 : l'état est remis EN PLUSIEURS FOIS (paquets de 8 Mo au plus). Avant, tout partait d'un seul bloc (87 Mo une fois ouvert) :
+  // depuis le 02/12 le bloc était devenu trop gros et le navigateur du robot s'arrêtait au bout de 11 s, à chaque passage.
+  await page.evaluate(ls => {
     localStorage.clear();
     localStorage.setItem('mt_anim', '0'); localStorage.setItem('mt_economy_mode', '0'); localStorage.setItem('mt_scheduler_off', '1'); localStorage.setItem('mt_ultra_simple', '0'); // 03/10 : vue complète, pour que chaque onglet charge ses données
-    if(!snap) return;
-    Object.entries(snap.ls || {}).forEach(([k, v]) => { try{ localStorage.setItem(k, v); }catch(e){} });
-    await new Promise(res => { const rq = indexedDB.open('mt_cache_db', 1); rq.onupgradeneeded = () => rq.result.createObjectStore('cache');
-      rq.onsuccess = () => { const tx = rq.result.transaction('cache', 'readwrite'), st = tx.objectStore('cache'); Object.entries(snap.idb || {}).forEach(([k, v]) => { try{ st.put(v, k); }catch(e){} }); tx.oncomplete = res; tx.onerror = res; };
-      rq.onerror = res; });
-  }, prev);
+    Object.entries(ls || {}).forEach(([k, v]) => { try{ localStorage.setItem(k, v); }catch(e){} });
+  }, prev ? prev.ls : null);
+  if(prev && prev.idb){ let lot = {}, taille = 0; const envoyer = async () => { if(!taille) return; const L = lot; lot = {}; taille = 0;
+      await page.evaluate(async L => { await new Promise(res => { const rq = indexedDB.open('mt_cache_db', 1); rq.onupgradeneeded = () => rq.result.createObjectStore('cache');
+        rq.onsuccess = () => { const tx = rq.result.transaction('cache', 'readwrite'), st = tx.objectStore('cache'); Object.entries(L).forEach(([k, v]) => { try{ st.put(v, k); }catch(e){} }); tx.oncomplete = () => { rq.result.close(); res(); }; tx.onerror = () => { rq.result.close(); res(); }; };
+        rq.onerror = res; }); }, L); };
+    for(const [k, v] of Object.entries(prev.idb)){ const n = k.length + (v == null ? 4 : JSON.stringify(v).length); lot[k] = v; taille += n; if(taille > 8e6) await envoyer(); }
+    await envoyer(); }
   await page.evaluate(({ perso, re }) => { const R = new RegExp(re); Object.entries(perso).forEach(([k, v]) => { if(R.test(k)) try{ localStorage.setItem(k, v); }catch(e){} }); }, { perso, re: PERSO.source });
 
   // 2) l'application se lance et récupère ce qui doit l'être (le calendrier de publication évite les requêtes inutiles)
@@ -424,16 +428,16 @@ try{
   say(`veille de la Fed et courbes préparées en ${Math.round((Date.now() - dVeille)/1000)} s, ${etapeBilan()}`);
   await releves; // 24/10 : relevés lancés en parallèle plus haut (pièces, or, dirigeants, données en plus)
   // 3) on récupère l'état (filtré) et on le chiffre
-  const st = await page.evaluate(async reSrc => {
-    const re = new RegExp(reSrc), ls = {};
-    for(let i=0;i<localStorage.length;i++){ const k = localStorage.key(i); if(re.test(k)) ls[k] = localStorage.getItem(k); }
-    const idb = await new Promise(res => { const rq = indexedDB.open('mt_cache_db', 1); rq.onupgradeneeded = () => rq.result.createObjectStore('cache');
-      rq.onsuccess = () => { const s = rq.result.transaction('cache', 'readonly').objectStore('cache'); const a = s.getAllKeys(), b = s.getAll(); let n = 0;
-        const fin = () => { if(++n < 2) return; const o = {}, lim = Date.now() - 12*86400000; a.result.forEach((k, i) => { const v = b.result[i]; if(v && v.ts && v.ts < lim) return; if(String(k).startsWith('mt_netcache_') && v && typeof v.text==='string' && v.text.length > 40000) return; /* pages brutes volumineuses : déjà lues, inutile de les envoyer au téléphone */ o[k] = v; }); res(o); };
-        a.onsuccess = fin; b.onsuccess = fin; a.onerror = () => res({}); };
-      rq.onerror = () => res({}); });
-    return { ls, idb };
-  }, KEEP_LS.source);
+  // 04/12 : relu en plusieurs fois (paquets de 300 entrées) pour ne jamais faire un seul énorme bloc ; les copies brutes des réponses
+  // des sites (mt_netcache_) ne sont gardées que 4 jours (12 pour le reste) : elles servent seulement à éviter de redemander tout de suite
+  const st = { ls: await page.evaluate(reSrc => { const re = new RegExp(reSrc), ls = {}; for(let i=0;i<localStorage.length;i++){ const k = localStorage.key(i); if(re.test(k)) ls[k] = localStorage.getItem(k); } return ls; }, KEEP_LS.source), idb: {} };
+  await page.evaluate(() => { window.__robotDb = () => new Promise(res => { const rq = indexedDB.open('mt_cache_db', 1); rq.onupgradeneeded = () => rq.result.createObjectStore('cache'); rq.onsuccess = () => res(rq.result); rq.onerror = () => res(null); }); });
+  const cles = await page.evaluate(async () => { const db = await window.__robotDb(); if(!db) return []; return await new Promise(res => { const r = db.transaction('cache', 'readonly').objectStore('cache').getAllKeys(); r.onsuccess = () => { db.close(); res(r.result.map(String)); }; r.onerror = () => { db.close(); res([]); }; }); });
+  for(let i = 0; i < cles.length; i += 300){
+    Object.assign(st.idb, await page.evaluate(async K => { const db = await window.__robotDb(); if(!db) return {}; const st = db.transaction('cache', 'readonly').objectStore('cache'), out = {}, lim = Date.now() - 12*86400000, limNet = Date.now() - 4*86400000;
+      await Promise.all(K.map(k => new Promise(res => { const r = st.get(k); r.onsuccess = () => { const v = r.result, net = k.startsWith('mt_netcache_');
+        if(v && !(v.ts && v.ts < (net ? limNet : lim)) && !(net && typeof v.text === 'string' && v.text.length > 40000)) out[k] = v; /* pages brutes volumineuses : déjà lues, inutile de les envoyer au téléphone */ res(); }; r.onerror = () => res(); })));
+      db.close(); return out; }, cles.slice(i, i + 300))); }
   const snap = { v: 1, at: Date.now(), ls: st.ls, idb: st.idb, vapid: vapid.publicKey };
   mkdirSync('out', { recursive: true });
   writeFileSync('out/data.enc', await chiffre(key, JSON.stringify(snap)));
