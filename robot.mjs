@@ -440,7 +440,10 @@ try{
       db.close(); return out; }, cles.slice(i, i + 300))); }
   const snap = { v: 1, at: Date.now(), ls: st.ls, idb: st.idb, vapid: vapid.publicKey };
   mkdirSync('out', { recursive: true });
-  writeFileSync('out/data.enc', await chiffre(key, JSON.stringify(snap)));
+  { const txt = JSON.stringify(snap), enc = await chiffre(key, txt); writeFileSync('out/data.enc', enc);
+    // 04/12 : taille du paquet notée à chaque passage (87 Mo ouvert le 02/12 avait fait planter le navigateur du robot) ; alerte dans le journal au-delà de 60 Mo
+    const mo = txt.length / 1048576; say(`paquet de données : ${mo.toFixed(1)} Mo ouvert, ${(enc.length / 1048576).toFixed(1)} Mo à télécharger (${Object.keys(snap.idb || {}).length} données en cache)`);
+    if(mo > 60) console.log('::warning::paquet de données très gros : ' + mo.toFixed(0) + ' Mo'); }
   // 17/10 : les notifications sont seulement PRÉPARÉES ici (fichier chiffré envoi.enc, hors du site) ; elles partent
   // dans l'étape suivante du workflow (envoyer.mjs), une fois l'état réellement enregistré sur la branche site.
   if(aEnvoyer.length){ writeFileSync('envoi.enc', await chiffre(key, JSON.stringify(aEnvoyer))); say(`notifications préparées : ${aEnvoyer.length}`); }

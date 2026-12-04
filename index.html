@@ -128,7 +128,7 @@ window.__gmsBgStart = function(firstDelay){
         jobs.push(GMS.dec(key, hist).then(function(t){ cur.hist = hist; window.__gmsHist = JSON.parse(t); window.dispatchEvent(new CustomEvent('gms-hist')); }).catch(function(){}));
       }
       return Promise.all(jobs);
-    }).catch(function(){}).then(function(){ busy = false; });
+    }).catch(function(){}).then(function(){ busy = false; try{ window.dispatchEvent(new CustomEvent('gms-check-fini')); }catch(e){} }); // 04/12 : l'appli sait que la recherche de nouvelles données est finie
   }
   setTimeout(check, firstDelay || 2500);
   // 09/10 : l'historique du robot (courbes, « depuis ta dernière visite », bulletin du matin…) est lu tout de suite,

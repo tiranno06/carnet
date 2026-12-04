@@ -68,6 +68,12 @@ for(const wf of relancer){
   say(`${wf === 'robot.yml' ? 'robot' : (wf === 'metronome.yml' ? 'métronome' : 'publication du site')} ${d.ok ? 'relancé' : 'relance refusée (' + d.status + ')'}`);
 }
 
+// 04/12 (le robot a échoué 2 jours de suite sans que personne ne le sache : le veilleur n'alertait qu'au bout de 12 h de données vieilles) :
+// 4 passages du robot terminés EN ÉCHEC d'affilée (environ 1 h) → notification tout de suite (une fois par 12 h), et le journal le dit
+let echecsSuite = 0;
+try{ const R = ((await json('actions/workflows/robot.yml/runs?status=completed&per_page=12')).workflow_runs || []).filter(r => r.conclusion !== 'cancelled' && r.conclusion !== 'skipped');
+  for(const r of R){ if(r.conclusion === 'failure') echecsSuite++; else break; }
+  if(echecsSuite) say(`robot : ${echecsSuite} échec(s) d'affilée`); }catch(e){}
 // ---- 2. fraîcheur de ce que tu vois (dernière publication réussie du site, sinon dernières données) ----
 const vu = siteTs && dataTs ? Math.min(siteTs, dataTs) : (siteTs || dataTs);
 let modif = false;
@@ -75,7 +81,10 @@ if(vu){
   const ageH = (now - vu) / H;
   say(`données visibles mises à jour il y a ${ageH.toFixed(1)} h`);
   let msg = null;
-  if(ageH >= SEUIL && (!etat.alerte || now - etat.alerte >= 24*H)){
+  if(echecsSuite >= 4 && (!etat.panne || now - etat.panne >= 12*H)){
+    msg = { title: '🔴 Carnet : le robot échoue', body: `Ses ${echecsSuite} derniers passages ont échoué : les données ne se mettent plus à jour (dernière mise à jour il y a ${Math.floor(ageH)} h). Le Carnet continue de se mettre à jour lui-même quand tu l'ouvres.`, tag: 'carnet-veilleur' };
+    etat.panne = now; etat.debut = etat.debut || vu; etat.alerte = etat.alerte || now; modif = true;
+  } else if(ageH >= SEUIL && (!etat.alerte || now - etat.alerte >= 24*H)){
     msg = { title: '⚠️ Carnet : le robot est en retard', body: `Les données n'ont pas été mises à jour depuis ${Math.floor(ageH)} h.` + (relancer.size ? ' Un passage coincé a été annulé et relancé.' : ' Le tableau affiche les dernières valeurs connues.'), tag: 'carnet-veilleur' };
     etat.alerte = now; etat.debut = etat.debut || vu; modif = true;
   } else if(ageH < 3 && etat.alerte){
