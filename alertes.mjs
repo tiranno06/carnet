@@ -291,7 +291,8 @@ export function alertes(H, st, subs){
 
 export async function envoyer(liste, vapid){
   if(!liste.length) return { ok: 0, ko: 0, morts: [] };
-  const webpush = (await import('web-push')).default;
+  // 05/12 : web-push 4 n'a plus d'export par défaut (fonctions exportées une par une) : marche avec la 3 et la 4
+  const wp = await import('web-push'), webpush = wp.default || wp;
   const det = k => ({ subject: 'https://tiranno06.github.io/carnet/', publicKey: k.publicKey, privateKey: k.privateKey });
   let ok = 0, ko = 0; const morts = [];
   for(const n of liste){
