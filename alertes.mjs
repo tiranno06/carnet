@@ -239,6 +239,19 @@ export function alertes(H, st, subs){
   // 24/10 : avis de la publication (échec) ou de Claude (tâches programmées) : un seul envoi par avis, s'il a moins de 2 jours
   msgs.avis = [];
   if(st.avis && AVIS[st.avis.code] && st.avis.at > (A.avisVu || 0) && Date.now() - st.avis.at < 2*86400000){ A.avisVu = st.avis.at; msgs.avis.push(st.avis.code); }
+  // 05/12 (demande du propriétaire) : saisons de Charles Gave par zone. Une zone qui change de saison n'est annoncée que si la
+  // nouvelle saison tient au moins 12 h (le mois en cours n'est pas fini : pas d'allers-retours). Le 1er relevé apprend sans prévenir.
+  msgs.gave = [];
+  if(Array.isArray(st.gave) && st.gave.length){ const G = A.gave = A.gave || {};
+    st.gave.forEach(x => { if(!x || !x.id || !x.s) return; const g = G[x.id];
+      if(!g){ G[x.id] = { s: x.s, txt: x.txt }; return; }
+      if(x.s === g.s){ delete g.cand; delete g.candAt; return; }
+      if(g.cand !== x.s){ g.cand = x.s; g.candAt = Date.now(); return; }
+      if(Date.now() - g.candAt < 12*3600000) return;
+      const lisse = !x.lisse ? '' : (x.lisse === x.s ? ' La mesure lissée sur 12 mois dit la même chose : changement confirmé.' : ` La mesure lissée sur 12 mois dit encore ${x.lisseTxt} : pas encore confirmé.`);
+      msgs.gave.push(`${x.nom} : ${g.txt || x.avantTxt || g.s} → ${x.txt} (saison de ${x.mois}).${lisse}`); G[x.id] = { s: x.s, txt: x.txt }; }); }
+  // 05/12 : notification d'essai demandée depuis Réglages (bouton « 📨 Essai complet par le robot ») : une seule fois par demande, à cet appareil seulement
+  A.essaiVu = A.essaiVu || {}; msgs.essai = [];
   // préparation des notifications, par appareil et selon ses préférences
   A.seen = A.seen || [];
   const out = [];
@@ -247,7 +260,9 @@ export function alertes(H, st, subs){
   for(const s of subs || []){
     if(!s || !s.endpoint || !s.keys) continue;
     const mort = morts[empreinte(s.endpoint)]; if(mort && !((s.at || 0) > mort)) continue;
-    const pr = Object.assign({ zones:true, prevision:true, hebdo:true, pannes:true, agenda:true, matin:false, suivi:true }, s.prefs || {});
+    const pr = Object.assign({ zones:true, prevision:true, hebdo:true, pannes:true, agenda:true, matin:false, suivi:true, gave:true }, s.prefs || {});
+    if(s.essai && s.essai > (A.essaiVu[s.id] || 0) && Date.now() - s.essai < 2*86400000){ A.essaiVu[s.id] = s.essai; msgs.essai.push(s.id);
+      out.push({ s, title:'🧪 Carnet : notification d\'essai', body:`Si tu lis ce message sur ton ${s.label || 'appareil'}, les notifications du robot arrivent bien. Demandé le ${new Date(s.essai).toLocaleString('fr-FR', { timeZone:'Europe/Paris', day:'numeric', month:'long', hour:'2-digit', minute:'2-digit' })}.`, url:'./', tag:'carnet-essai' }); }
     if(!A.seen.includes(s.id)){ out.push({ s, title:'✅ Carnet : notifications activées', body:`Ce ${s.label || 'appareil'} recevra les alertes importantes, même quand le Carnet est fermé.`, url:'./', tag:'carnet-bienvenue' }); }
     const parts = [];
     if(pr.zones && msgs.zones.length) parts.push(...msgs.zones);
@@ -264,6 +279,7 @@ export function alertes(H, st, subs){
     if(pr.pannes && msgs.lent.length) out.push({ s, title:'⏱️ Carnet : le robot ralentit', body: msgs.lent.join('\n') + '. Rien n\'est cassé pour l\'instant ; Claude regardera lors de son audit.', url:'./', tag:'carnet-lent' });
     msgs.avis.forEach(c => out.push({ s, title: AVIS[c][0], body: AVIS[c][1], url:'./', tag:'carnet-avis-' + c }));
     if(msgs.appareil.length) out.push({ s, title:'📱 Carnet : nouvel appareil', body:'Ton Carnet vient d\'être synchronisé sur un nouvel appareil : ' + msgs.appareil.join(' ; ') + '. Si ce n\'est pas toi, change ton mot de passe tout de suite.', url:'./', tag:'carnet-appareil' });
+    if(pr.gave && msgs.gave.length) out.push({ s, title: msgs.gave.length === 1 ? '🧭 Carnet : changement de saison (Charles Gave)' : `🧭 Carnet : ${msgs.gave.length} changements de saison (Charles Gave)`, body: msgs.gave.join('\n') + '\nDétail : onglet Cours, « Les 4 saisons de Charles Gave ».', url:'./', tag:'carnet-gave' });
     if(msgs.zonesOr.length) out.push({ s, title:"📐 Carnet : zone d'or mensuelle", body: msgs.zonesOr.join('\n') + '\nDétail et test sur le passé : onglet Cours, « Les zones d\'or ».', url:'./', tag:'carnet-zones-or' });
     if(msgs.cibles.length) out.push({ s, title:'🔔 Carnet : prix cible atteint', body: msgs.cibles.join('\n') + '\nPrix affiché hors livraison ; vérifie sur le site avant d\'acheter.', url:'./?vue=mymetals', tag:'carnet-cible' });
     if(pr.zones && msgs.div.length) out.push({ s, title:"🔀 Carnet : le prix et les indicateurs ne sont pas d'accord", body: msgs.div.join('\n') + '\nPas un signal d\'achat ou de vente : un moment pour ne rien décider sur un coup de tête.', url:'./', tag:'carnet-desaccord' });
@@ -290,20 +306,21 @@ export function alertes(H, st, subs){
 }
 
 export async function envoyer(liste, vapid){
-  if(!liste.length) return { ok: 0, ko: 0, morts: [] };
+  if(!liste.length) return { ok: 0, ko: 0, morts: [], par: [] };
   // 05/12 : web-push 4 n'a plus d'export par défaut (fonctions exportées une par une) : marche avec la 3 et la 4
   const wp = await import('web-push'), webpush = wp.default || wp;
   const det = k => ({ subject: 'https://tiranno06.github.io/carnet/', publicKey: k.publicKey, privateKey: k.privateKey });
-  let ok = 0, ko = 0; const morts = [];
+  let ok = 0, ko = 0; const morts = [], par = []; // 05/12 : par = résultat de chaque envoi (appareil, accepté ou non), noté dans l'historique
   for(const n of liste){
     const sub = { endpoint: n.s.endpoint, keys: n.s.keys }, msg = JSON.stringify({ title: n.title, body: n.body, url: n.url, tag: n.tag, ...(typeof n.badge === 'number' ? { badge: n.badge } : {}) });
     const go = k => webpush.sendNotification(sub, msg, { TTL: 12*3600, urgency: 'normal', vapidDetails: det(k) });
-    try{ await go(vapid); ok++; }
+    const note = (bon, code) => { if(n.s.id) par.push({ id: n.s.id, ok: bon, code: code || null, essai: n.tag === 'carnet-essai' }); };
+    try{ await go(vapid); ok++; note(true); }
     catch(e){
       let err = e;
-      if(vapid.ancienne && (e.statusCode === 401 || e.statusCode === 403)){ try{ await go(vapid.ancienne); ok++; continue; }catch(e2){ err = e2; } }
-      ko++; if(err.statusCode === 404 || err.statusCode === 410) morts.push(empreinte(n.s.endpoint));
+      if(vapid.ancienne && (e.statusCode === 401 || e.statusCode === 403)){ try{ await go(vapid.ancienne); ok++; note(true); continue; }catch(e2){ err = e2; } }
+      ko++; note(false, err.statusCode || 'réseau'); if(err.statusCode === 404 || err.statusCode === 410) morts.push(empreinte(n.s.endpoint));
     }
   }
-  return { ok, ko, morts };
+  return { ok, ko, morts, par };
 }
