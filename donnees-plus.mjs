@@ -479,8 +479,10 @@ export async function releveAmpleur(){
 // (à 0,1 point près). Rien d'inventé : aucune source = inconnu.
 const BOFA_MOIS = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
 const sansBalises = t => String(t || '').replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
-function cashDans(t){ const x = sansBalises(t);
-  const m = x.match(/cash (?:holdings?|levels?|balances?|allocation|position)[^%.]{0,70}?(\d(?:[.,]\d)?)\s?%/i) || x.match(/(\d(?:[.,]\d)?)\s?%\s*(?:of (?:assets|aum)[^.]{0,30})?\s*(?:in )?cash/i);
+export function cashDans(t){ const x = sansBalises(t);
+  // 20/12 : « cash levels fell from 3.6% to 3.5% » : c'est le chiffre APRÈS « to » (le nouveau), pas l'ancien
+  const n = x.match(/cash (?:holdings?|levels?|balances?|allocation|position)[^%]{0,50}?from \d(?:[.,]\d)?\s?% to (?:an? [^%\d]{0,20})?(\d(?:[.,]\d)?)\s?%/i);
+  const m = n || x.match(/cash (?:holdings?|levels?|balances?|allocation|position)[^%.]{0,70}?(\d(?:[.,]\d)?)\s?%/i) || x.match(/(\d(?:[.,]\d)?)\s?%\s*(?:of (?:assets|aum)[^.]{0,30})?\s*(?:in )?cash/i);
   if(!m) return null; const v = parseFloat(m[1].replace(',', '.')); return v >= 2 && v <= 8 ? v : null; }
 async function robotsPermis(url){ try{ const u = new URL(url), t = await lire(`${u.origin}/robots.txt`); let pourNous = false, vu = false; const D = [], A = [];
     for(const l of t.split(/\r?\n/)){ const m = l.replace(/#.*/, '').trim().match(/^([a-z-]+)\s*:\s*(.*)$/i); if(!m) continue; const k = m[1].toLowerCase(), v = m[2].trim();
@@ -497,6 +499,11 @@ export function newsquawkTitres(html){
     const d = (a.match(/dateTime="([^"]+)"/) || [])[1], t = (a.match(/<h2[^>]*>([\s\S]*?)<\/h2>/) || [])[1];
     if(t) out.push({ t: sansBalises(t).trim(), d: d ? d.slice(0, 10) : '' }); }
   return out; }
+export function hedgeweekBofa(xml, limite){ // 20/12 : article du flux Hedgeweek sur l'enquête BofA → { nom, val, date } (calcul pur, testé)
+  for(const it of String(xml).split('<item>').slice(1)){ const d = Date.parse((it.match(/<pubDate>([^<]+)</) || [])[1] || '');
+    if(!(d > limite) || !/bofa|bank of america/i.test(it) || !/survey/i.test(it)) continue;
+    const v = cashDans(it.replace(/<!\[CDATA\[|\]\]>/g, '')); if(v != null) return { nom: 'Hedgeweek', val: v, date: new Date(d).toISOString().slice(0, 10) }; }
+  return null; }
 export function bofaFusion(sources, prev, limite){
   const S = [...sources];
   for(const s of ((prev && prev.sources) || [])){ const t = Date.parse(s.date || '') || (prev.at || 0);
@@ -516,6 +523,10 @@ export async function releveBofa(prev){
       const mm = ti.match(/(january|february|march|april|may|june|july|august|september|october|november|december)\s+(20\d\d)\s+Bank of America Global Fund Manager Survey/i);
       if(!mm || !(d > limite)) continue; const v = cashDans(it); if(v != null){ mettre({ nom: 'Atrani Capital', val: v, mois: `${mm[2]}-${String(BOFA_MOIS[mm[1].toLowerCase()]).padStart(2, '0')}`, date: new Date(d).toISOString().slice(0, 10) }); break; } } }
   catch(e){ err.push('Atrani : ' + String(e.message).slice(0, 40)); }
+  // d. 20/12 (demande du propriétaire : une 2e source qui marche) : Hedgeweek, site d'information spécialisé (fonds), qui autorise les robots ;
+  // son flux d'actualités garde environ deux semaines d'articles, et l'article mensuel sur l'enquête BofA donne le chiffre dans son résumé
+  try{ if(await robotsPermis('https://hedgeweek.com/news')){ const v = hedgeweekBofa(await lire('https://hedgeweek.com/feed'), limite); if(v) mettre(v); } }
+  catch(e){ err.push('Hedgeweek : ' + String(e.message).slice(0, 40)); }
   // c. Newsquawk (titres du jour)
   try{ if(await robotsPermis('https://www.newsquawk.com/headlines')){
       for(const x of newsquawkTitres(await lire('https://www.newsquawk.com/headlines'))){
