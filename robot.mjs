@@ -16,7 +16,7 @@ if(!existsSync('app.enc')){ say("aucune application publiée pour l'instant : ri
 if(!MDP){ say('secret MOT_DE_PASSE pas encore configuré : rien à faire'); process.exit(0); }
 
 // mêmes familles de données que la page reprend (jamais de clé, jamais de donnée personnelle)
-const KEEP_LS = /^mt_(sv_hist|history|learned_dates|etf_flows_hist|data_freshness|snapshot_temps|onchain_|halving_|yfull_|full_|resultcache_|france_result_cache|domcache_|sigmax_|guide_hyst|last_revision|oi_hist|fred_repl|autorepair|av_quota|bls_quota|tiingo_quota|dailyquota_|quota_usage_|fmp_blocked_until|jina_exhausted_until|key_issues|paid_service_health|format_ko|wl_deep|immo_stats|pieces_prix|pieces_baisse|pieces_hist|pieces_ebay|or_plus|inities|wl_inities|wl_projournal|wl_bpa|scan|secours)/;
+const KEEP_LS = /^mt_(sites_muets|sv_hist|history|learned_dates|etf_flows_hist|data_freshness|snapshot_temps|onchain_|halving_|yfull_|full_|resultcache_|france_result_cache|domcache_|sigmax_|guide_hyst|last_revision|oi_hist|fred_repl|autorepair|av_quota|bls_quota|tiingo_quota|dailyquota_|quota_usage_|fmp_blocked_until|jina_exhausted_until|key_issues|paid_service_health|format_ko|wl_deep|immo_stats|pieces_prix|pieces_baisse|pieces_hist|pieces_ebay|or_plus|inities|wl_inities|wl_projournal|wl_bpa|scan|secours)/;
 // 16/10 : les compteurs de quotas des services gratuits sont gardés d'un passage à l'autre (le robot passe bien plus souvent)
 
 const key = await cle(MDP, JSON.parse(readFileSync('sel.json', 'utf8')));
@@ -97,6 +97,10 @@ try{
   // 06/11 : lectures directes de la Fed par la page : même nom de programme que ci-dessus (sinon attente sans réponse)
   await ctx.route(/^https:\/\/fred\.stlouisfed\.org\//, async route => {
     try{ const r = await route.fetch({ headers: { 'user-agent': UA_FRED, 'accept': '*/*' }, timeout: 20000 });
+      // 21/12 : le site de la Fed refuse maintenant ses fichiers CSV aux serveurs (« Access Denied », 403, aussi pour les relais) :
+      // 13 courbes restaient sur une vieille valeur. Même série, lue par la porte officielle prévue pour les programmes (API de la Fed,
+      // avec la clé du robot, jamais envoyée à un relais), remise au même format CSV
+      if(r.status() === 403){ const csv = await fredApiCsv(route.request().url()); if(csv){ fredApi.n++; return route.fulfill({ status: 200, body: csv, headers: { 'content-type': 'text/csv; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': 'no-store' } }); } }
       return route.fulfill({ status: r.status(), body: await r.body(), headers: { 'content-type': r.headers()['content-type'] || 'text/plain; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': 'no-store' } }); }
     catch(e){ return route.continue().catch(() => {}); }
   });
@@ -106,6 +110,17 @@ try{
       return route.fulfill({ status: r.status(), body: await r.body(), headers: { 'content-type': 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' } }); }
     catch(e){ return route.continue().catch(() => {}); }
   });
+  // 21/12 : fredgraph.csv?id=SERIE&cosd=AAAA-MM-JJ → API officielle de la Fed (series/observations), même contenu au format CSV
+  const fredApi = { n: 0, ko: 0 };
+  async function fredApiCsv(u){ try{ const q = new URL(u); if(q.pathname !== '/graph/fredgraph.csv') return null; const id = q.searchParams.get('id') || '';
+      if(!/^[A-Z0-9_]{1,40}$/i.test(id)) return null; const cosd = q.searchParams.get('cosd'), coed = q.searchParams.get('coed');
+      const cle = String(await page.evaluate(() => localStorage.getItem('mt_fred_api_key') || '')).trim(); if(!/^[a-z0-9]{32}$/i.test(cle)) return null;
+      const a = new URL('https://api.stlouisfed.org/fred/series/observations'); a.searchParams.set('series_id', id); a.searchParams.set('file_type', 'json'); a.searchParams.set('api_key', cle);
+      if(/^\d{4}-\d\d-\d\d$/.test(cosd || '')) a.searchParams.set('observation_start', cosd); if(/^\d{4}-\d\d-\d\d$/.test(coed || '')) a.searchParams.set('observation_end', coed);
+      const r = await fetch(a, { headers: { 'user-agent': UA_FRED }, signal: AbortSignal.timeout(20000) }); if(!r.ok){ fredApi.ko++; return null; }
+      const j = await r.json(), L = (j.observations || []).filter(o => o.value !== '.' && /^\d{4}-\d\d-\d\d$/.test(o.date));
+      if(!L.length){ fredApi.ko++; return null; } return `observation_date,${id}\n` + L.map(o => `${o.date},${o.value}`).join('\n') + '\n'; }
+    catch(e){ fredApi.ko++; return null; } }
   const page = await ctx.newPage();
   page.on('dialog', d => d.dismiss().catch(() => {}));
   let inflight = 0, lastNet = Date.now();
@@ -290,6 +305,7 @@ try{
     });
     if(bt) say('test sur le passé recalculé : ' + bt);
   }catch(e){}
+  if(fredApi.n || fredApi.ko) say(`Fed : ${fredApi.n} fichier(s) lu(s) par l'API officielle (site refusé)${fredApi.ko ? `, ${fredApi.ko} échec(s)` : ''}`);
   say(`lectures directes sans intermédiaire : ${direct.ok} (repli sur l'intermédiaire : ${direct.repli}${direct.repli ? ' : ' + Object.entries(direct.h).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => k + ' ×' + n).join(', ') : ''}${direct.saute ? ' ; ' + direct.saute + ' envoyée(s) au relais sans réessayer en direct' : ''})`);
   // 21/12 : sources servies avec une ancienne valeur (« N sources injoignables » de l'appli) : nombre, et nom des seules sources publiques
   // (Fed, sites officiels, indices, matières premières) ; un cours d'action ou d'ETF peut venir de ta liste de suivi : seulement compté
