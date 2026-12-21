@@ -291,6 +291,11 @@ try{
     if(bt) say('test sur le passé recalculé : ' + bt);
   }catch(e){}
   say(`lectures directes sans intermédiaire : ${direct.ok} (repli sur l'intermédiaire : ${direct.repli}${direct.repli ? ' : ' + Object.entries(direct.h).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => k + ' ×' + n).join(', ') : ''}${direct.saute ? ' ; ' + direct.saute + ' envoyée(s) au relais sans réessayer en direct' : ''})`);
+  // 21/12 : sources servies avec une ancienne valeur (« N sources injoignables » de l'appli) : nombre, et nom des seules sources publiques
+  // (Fed, sites officiels, indices, matières premières) ; un cours d'action ou d'ETF peut venir de ta liste de suivi : seulement compté
+  try{ const st = await page.evaluate(() => Object.entries(window.__servedStale || {}).map(([k, v]) => [String(k), String(v.label || ''), Math.round((Date.now() - v.ts) / 3600000)]));
+    if(st.length){ const pub = st.filter(([k, l]) => !/finance\/chart\/|^yq-|query[12]\.finance\.yahoo/i.test(k) || /chart\/(%5E|\^|[A-Z]{1,3}%3DF|[A-Z]{1,3}=F|[A-Z]{6}%3DX|[A-Z]{6}=X|[A-Z]{3}-USD)/i.test(k));
+      say(`sources servies avec une ancienne valeur : ${st.length} — ${pub.map(([k, l, h]) => `${(l || "source sans nom").replace(/[?&].*/, "").slice(0, 50)} (${h} h)`).join(', ')}${st.length > pub.length ? ` ; + ${st.length - pub.length} cours non détaillé(s)` : ''}`); } }catch(e){}
   // 09/10 : données du Guide (indice Monde) et contrôles de cohérence, utilisés par le relevé ci-dessous
   await page.evaluate(async () => { try{ if(!window.__coursLastD && typeof coursLiveData==='function') window.__coursLastD = await coursLiveData(); }catch(e){} try{ if(!window.__xcheckAt && typeof runCrossChecks==='function') await runCrossChecks(); }catch(e){} }).catch(() => {});
   // 09/10 (n°10) : ta liste de suivi — mesures du jour et alertes (le contenu reste chiffré, seul un nombre va au journal)
