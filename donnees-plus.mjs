@@ -32,9 +32,53 @@ const moisPlus = (k, n) => { const [y, m] = k.split('-').map(Number); return new
 export function livretsLire(j){ const m = {}, a2 = v => Math.round(v*100)/100; for(const x of (j && j.results) || []){ if(!/^\d{4}-\d{2}$/.test(x.date) || !isFinite(x.flux_la_ldds) || x.flux_la_ldds == null || x.flux_lep == null) continue;
     const t = v => v > 0 && v < 20 ? Math.round(v*100)/100 : null; if(Math.abs(x.flux_la_ldds) > 60 || Math.abs(x.flux_lep) > 40) continue; m[x.date] = [a2(x.flux_la_ldds), a2(x.flux_lep), t(x.tla_tldds_percent), t(x.tlep_percent)]; }
   if(Object.keys(m).length < 12) throw new Error('fichier des livrets inattendu'); return m; }
-export async function releveLivrets(){ return { at: Date.now(), m: livretsLire(JSON.parse(await lire('https://opendata.caissedesdepots.fr/api/explore/v2.1/catalog/datasets/flux-et-taux-la-ldds-lep/records?order_by=date%20desc&limit=100'))) }; }
+// 22/12 (2e recherche) : communiqué mensuel officiel de la Caisse des Dépôts (vers le 24 du mois) : collecte ET encours, avec deux à quatre mois d'avance sur le fichier
+const MOIS_FR = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+const sansAccent = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export function communiquesLire(html){ const o = {}; for(const m of String(html).matchAll(/href="([^"]*\/presse\/epargne-reglementee-collecte-mensuelle-en-([a-z]+)-(20\d\d)[^"]*)"/g)){ const i = MOIS_FR.indexOf(m[2]); if(i >= 0) o[`${m[3]}-${String(i + 1).padStart(2, '0')}`] = new URL(m[1], 'https://www.caissedesdepots.fr').href; } return o; }
+export function communiqueLire(html, mois){ const t = sansAccent(texteNet(String(html).replace(/&#0?39;|&rsquo;|’/g, "'"))), nom = `${MOIS_FR[+mois.slice(5) - 1]} ${mois.slice(0, 4)}`, nb = x => +x.replace(/\s/g, '').replace(',', '.').replace(/[−–]/, '-');
+  const C = [...t.matchAll(/au titre du mois d(?:e |')([a-z]+ \d{4}) est (negative|positive|nulle)(?: avec)? ([+−–-]? ?\d+(?:,\d+)?) milliards?/g)], E = [...t.matchAll(/encours total sur (?:les deux produits|le produit) atteint (\d+(?:,\d+)?) milliards? d'euros a fin ([a-z]+ \d{4})/g)];
+  if(C.length !== 2 || E.length !== 2 || [C[0][1], C[1][1], E[0][2], E[1][2]].some(x => x !== nom)) return null;
+  const signe = c => { const v = Math.abs(nb(c[3])); return c[2] === 'negative' ? -v : v; }, r = [signe(C[0]), signe(C[1]), nb(E[0][1]), nb(E[1][1])];
+  return Math.abs(r[0]) < 60 && Math.abs(r[1]) < 40 && r[2] > 300 && r[2] < 2000 && r[3] > 20 && r[3] < 400 ? r : null; }
+export async function releveLivrets(prev){ const comm = { ...((prev && prev.comm) || {}) }, base = 'https://www.caissedesdepots.fr/presse/communiques-de-presse'; let m = null, err = '';
+  try{ m = livretsLire(JSON.parse(await lire('https://opendata.caissedesdepots.fr/api/explore/v2.1/catalog/datasets/flux-et-taux-la-ldds-lep/records?order_by=date%20desc&limit=100'))); }catch(e){ err = e.message; }
+  try{ if(await robotsPermis(base)) for(let p = 0, vus = 0; p < 9 && vus < 6; p++){ const L = communiquesLire(await lire(base + (p ? '?page=' + p : ''))), ks = Object.keys(L); for(const k of ks){ vus++; if(!comm[k]){ const r = communiqueLire(await lire(L[k]), k); if(r) comm[k] = r; } } if(ks.length && ks.every(k => prev && prev.comm && prev.comm[k])) break; } }catch(e){ err += ' ' + e.message; }
+  m = m || (prev && prev.m) || {}; for(const [k, r] of Object.entries(comm)){ const a = m[k] || []; m[k] = [r[0], r[1], a[2] ?? null, a[3] ?? null, r[2], r[3]]; }
+  if(!Object.keys(m).length) throw new Error('livrets : ' + err.slice(0, 60)); return { at: Date.now(), m, comm }; }
+// dates des prochaines élections : tableau officiel de Service-Public.fr (Premier ministre), métropole ; « approx » = mois ou année, date pas encore fixée
+export function electionsLire(html){ const t = String(html), i = t.search(/Dates des prochaines élections politiques/); if(i < 0) return []; const T = (t.slice(i).match(/[\s\S]*?<\/table>/) || [''])[0], O = [];
+  const iso = (j, m, a) => { const k = MOIS_FR.indexOf(sansAccent(m)); return k < 0 ? null : `${a}-${String(k + 1).padStart(2, '0')}-${String(j).padStart(2, '0')}`; };
+  for(const r of T.match(/<tr[\s\S]*?<\/tr>/g) || []){ const c = (r.match(/<t[dh][\s\S]*?<\/t[dh]>/g) || []).map(texteNet); if(c.length < 2 || !/^Élections? /.test(c[0])) continue; const v = c[1].replace(/(\d) ?er\b/g, '$1'), n = c[0].replace(/\s*\(.*?\)/, '');
+    let m = v.match(/(\d{1,2})(?: (\p{L}+))? et (?:le )?(\d{1,2}) (\p{L}+) (20\d\d)/u), d = []; if(m) d = [iso(m[1], m[2] || m[4], m[5]), iso(m[3], m[4], m[5])]; else if((m = v.match(/(\d{1,2}) (\p{L}+) (20\d\d)/u))) d = [iso(m[1], m[2], m[3])];
+    if(d.length && d.every(Boolean)) O.push({ n, d }); else if((m = v.match(/(?:(\p{L}+) )?(20\d\d)/u))) O.push({ n, approx: m[0] }); }
+  return O; }
+export async function releveElections(){ const u = 'https://www.service-public.gouv.fr/particuliers/vosdroits/F1939'; if(!(await robotsPermis(u))) throw new Error('lecture non permise'); const L = electionsLire(await lire(u)); if(L.length < 3) throw new Error('tableau des élections inattendu'); return { at: Date.now(), L }; }
+
+// ---- 22/12 (2e recherche) : prévisions des grandes banques (S&P 500, or), relevées par le robot ----
+// Un chiffre n'est gardé que si DEUX sites indépendants donnent le même ; une révision, seulement si le site cite l'ancien chiffre déjà connu (« Cut from 8,200 »).
+// S&P 500 : SimianX (suivi permanent) et TKer (tableau publié chaque fin d'année depuis 2022). Or : GoldTrack, Golden Ark, Pilar Gold.
+export function banqueNom(t){ const n = texteNet(t); if(/private|wealth|strategist|institute/i.test(n)) return null;
+  const L = [[/^J\.? ?P\.? ?Morgan/i, 'JPMorgan'], [/^Goldman/i, 'Goldman Sachs'], [/^Morgan Stanley/i, 'Morgan Stanley'], [/^(Bank of America|BofA)/i, 'Bank of America'], [/^UBS/i, 'UBS'], [/^Citi/i, 'Citi'], [/^Deutsche/i, 'Deutsche Bank'], [/^Barclays/i, 'Barclays'], [/^Wells Fargo/i, 'Wells Fargo'], [/^Oppenheimer/i, 'Oppenheimer'], [/^Soci[ée]t[ée] G[ée]n[ée]rale|^SocGen/i, 'Société Générale'], [/^HSBC/i, 'HSBC'], [/^Commerzbank/i, 'Commerzbank']]; return (L.find(x => x[0].test(n)) || [])[1] || null; }
+const tableaux = h => (String(h).match(/<table[\s\S]*?<\/table>/g) || []).map(T => (T.match(/<tr[\s\S]*?<\/tr>/g) || []).map(r => (r.match(/<t[dh][\s\S]*?<\/t[dh]>/g) || []).map(texteNet)));
+const nbUS = t => { const m = String(t).match(/\d{1,2},\d{3}/); return m && !/\d\s*[–-]\s*\$?\d/.test(t) ? +m[0].replace(',', '') : null; };
+export function bqSimian(html, an){ const o = {}; for(const T of tableaux(html)){ const e = T[0] || [], iv = e.findIndex(x => new RegExp(`year-end ${an} target`, 'i').test(x)), ir = e.findIndex(x => /revision/i.test(x)); if(iv < 1 || ir < 0) continue;
+    for(const r of T.slice(1)){ const b = banqueNom(r[0] || ''), v = nbUS(r[iv] || ''); if(!b || !v || /12-month/i.test(r[iv]) || o[b]) continue; const d = (r[ir] || '').match(/from ([\d,]{5,6})(?!\s*[–\d])/); o[b] = { v, de: d ? +d[1].replace(',', '') : null }; } } return o; }
+export function bqTker(html){ const o = {}, t = texteNet(String(html).replace(/<(script|style)[\s\S]*?<\/\1>/g, ' ').replace(/<strong>/g, '§')); for(const m of t.matchAll(/§\s*([^§:]{2,40}?)\s*:\s*(\d{1,2},\d{3})\b/g)){ const b = banqueNom(m[1]); if(b && !o[b]) o[b] = { v: +m[2].replace(',', '') }; } return o; }
+export function bqOrTableau(html, an){ const o = {}; for(const T of tableaux(html)){ const e = T[0] || [], iv = e.findIndex(x => new RegExp(`${an}`).test(x) && /forecast/i.test(x)); if(iv !== 1 || !/covers|measures/i.test(e[2] || '')) continue; // prix de fin d'année ou du 4e trimestre seulement, jamais une moyenne annuelle
+    for(const r of T.slice(1)){ const b = banqueNom(r[0] || ''), v = nbUS(r[1] || ''); if(b && v && !o[b] && /^(price (at the end|in october)|average for october|end-20\d\d price|fourth quarter)/i.test(r[2] || '')) o[b] = { v }; } } return o; }
+export function bqGoldtrack(html, an){ const o = {}; for(const T of tableaux(html)){ const iv = (T[0] || []).findIndex(x => x.trim() === String(an)); if(iv < 0) continue; for(const r of T.slice(1)){ const b = banqueNom(r[0] || ''), m = (r[iv] || '').match(/\$(\d{1,2},\d{3}) \((?:end-|q4 |year-end)/i); if(b && m && !o[b]) o[b] = { v: +m[1].replace(',', '') }; } } return o; }
+export function bqFusion(S, prev, lim){ const o = {}; for(const b of new Set(S.flatMap(x => Object.keys(x)))){ const X = S.map(x => x[b]).filter(x => x && x.v >= lim[0] && x.v <= lim[1]), n = v => X.filter(x => x.v === v).length;
+    const G = [...new Set(X.map(x => x.v))].sort((a, c) => n(c) - n(a)), rev = X.find(x => x.de && x.de !== x.v && Math.abs(x.v/x.de - 1) < 0.35 && (X.some(y => y !== x && y.v === x.de) || (prev && prev[b] === x.de)));
+    if(rev) o[b] = rev.v; else if(G.length && n(G[0]) >= 2 && !(G[1] && n(G[1]) === n(G[0]))) o[b] = G[0]; } return o; }
+export async function releveBanques(prev, auj = new Date()){ const an = auj.getUTCFullYear() + (auj.getUTCMonth() >= 10 ? 1 : 0), p = prev || {}, lis = async (u, f) => { try{ return (await robotsPermis(u)) ? f(await lire(u)) : {}; }catch(e){ return {}; } };
+  const [a, b, c, d, e] = await Promise.all([lis('https://www.simianx.ai/stories/wall-street-sp-500-year-end-targets-forecast-vs-actual', h => bqSimian(h, an)), lis(`https://www.tker.co/p/wall-street-${an}-stock-market-outlook`, bqTker),
+    lis('https://goldtrack.io/gold-price-forecast', h => bqGoldtrack(h, an)), lis(`https://goldenarkreserve.com/insights/gold-price-forecast-${an}/`, h => bqOrTableau(h, an)), lis(`https://www.pilar.gold/insights/gold-price-prediction-${an}`, h => bqOrTableau(h, an))]);
+  const o = { at: Date.now(), spx: { ...p.spx }, or: { ...p.or }, vu: { ...p.vu } }; for(const [k, S, lim] of [['spx', [a, b], [2000, 40000]], ['or', [c, d, e], [1000, 30000]]]){ const av = (p[k] || {})[an], N = bqFusion(S, av, lim); if(Object.keys(N).length >= 2){ o[k][an] = { ...av, ...N }; o.vu[k] = Date.now(); } }
+  if(!Object.keys(o.vu).length) throw new Error('aucun chiffre confirmé par deux sites'); return o; }
 // Note de la dette de la France : S&P lue sur deux sites (Trading Economics et countryeconomy.com), gardée seulement s'ils disent la même chose ;
-// Moody's lue sur countryeconomy.com. Fitch : aucun site lisible n'est à jour → la dernière note connue reste affichée avec sa date (rien d'inventé).
+// Moody's lue sur countryeconomy.com. Fitch (et secours) : tableau de Wikipédia, seulement si la ligne
+// cite le communiqué publié par Fitch, et si elle est identique à plus de 3 jours d'intervalle (écarte une erreur ou une plaisanterie vite corrigée).
 const PERSP = { negative: 'négative', stable: 'stable', positive: 'positive' };
 const texteNet = t => String(t).replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 export function noteCountryeconomy(html, agence){ // tableau de l'agence : lignes « date, note (perspective) » ; une ligne sans note = seule la perspective a changé
@@ -43,9 +87,14 @@ export function noteCountryeconomy(html, agence){ // tableau de l'agence : ligne
   if(!L.length) return null; const p = (L[0][1].match(/\((\w+)\)/) || [])[1], n = L.map(c => (c[1].match(/^[A-D][A-Za-z]{0,2}[1-3+-]?(?=\s|$)/) || [])[0]).find(Boolean); return n && PERSP[(p || '').toLowerCase()] ? { note: n, persp: PERSP[p.toLowerCase()], d: L[0][0] } : null; }
 export function noteTradingeconomics(html){ const m = texteNet(String(html).replace(/<(script|style)[\s\S]*?<\/\1>/g, ' ')).match(/Agency Rating Outlook Date S&P ([A-D]{1,3}[+-]?) (Negative|Stable|Positive) ([A-Z][a-z]{2} \d{2} \d{4})/);
   return m ? { note: m[1], persp: PERSP[m[2].toLowerCase()], d: new Date(m[3] + ' UTC').toISOString().slice(0, 10) } : null; }
-export async function releveNotesFrance(){ const o = { at: Date.now(), n: {} }, [ce, te] = await Promise.all(['https://countryeconomy.com/ratings/france', 'https://tradingeconomics.com/france/rating'].map(u => lire(u).catch(() => '')));
+export function noteWikipedia(w){ const s = (String(w).split(/\n==\s*Fitch\s*==\n/)[1] || '').split(/\n==[^=]/)[0], i = s.indexOf('{{flag|France}}'); if(i < 0) return null; const r = s.slice(i).split(/\n\|-/)[0];
+  const n = (r.match(/\|(AAA|AA[+-]?|A[+-]?|BBB[+-]?|BB[+-]?|B[+-]?|C{1,3}[+-]?|R?D)\|/) || [])[1], p = (r.match(/\b(Negative|Stable|Positive)\b/) || [])[1], d = (r.match(/\|\|\s*(\d{1,2} [A-Z][a-z]+ 20\d\d)/) || [])[1]; if(!n || !p || !d || !/fitchratings\.com\//.test(r)) return null;
+  const t = Date.parse(d + ' UTC'); return t > 0 && t < Date.now() + 86400000 ? { note: n, persp: PERSP[p.toLowerCase()], d: new Date(t).toISOString().slice(0, 10) } : null; }
+export function noteAttente(att, f, maintenant){ if(!f) return { att: att || null, ok: null }; const meme = att && ['note', 'persp', 'd'].every(k => att[k] === f[k]), vu = meme ? att.vu : maintenant; return { att: { ...f, vu }, ok: meme && maintenant - vu > 3*86400000 ? f : null }; }
+export async function releveNotesFrance(prev){ const o = { at: Date.now(), n: {} }, wk = 'https://en.wikipedia.org/wiki/List_of_countries_by_credit_rating?action=raw', [ce, te, wi] = await Promise.all(['https://countryeconomy.com/ratings/france', 'https://tradingeconomics.com/france/rating', wk].map(u => lire(u).catch(() => '')));
+  const F = noteAttente(prev && prev.att, noteWikipedia(wi), Date.now()); o.att = F.att; if(F.ok) o.n.Fitch = { ...F.ok, src: 'Wikipédia (communiqué de Fitch cité)' };
   const a = noteCountryeconomy(ce, 'S&P'), b = noteTradingeconomics(te), m = noteCountryeconomy(ce, "Moody's"); if(a && b && a.note === b.note && a.persp === b.persp && Math.abs(Date.parse(a.d) - Date.parse(b.d)) < 5*86400000) o.n['S&P'] = { ...a, src: 'deux sites concordants' };
-  if(m) o.n["Moody's"] = { ...m, src: 'countryeconomy.com' }; if(!Object.keys(o.n).length) throw new Error('aucune note lisible'); return o; }
+  if(m) o.n["Moody's"] = { ...m, src: 'countryeconomy.com' }; if(!Object.keys(o.n).length && !o.att) throw new Error('aucune note lisible'); return o; }
 
 // ---- or des banques centrales (FMI, données IRFCL : volume d'or en onces) ----
 export async function releveOrBanques(){
@@ -532,10 +581,12 @@ export function cashDans(t){ const x = sansBalises(t);
   const n = x.match(/cash (?:holdings?|levels?|balances?|allocation|position)[^%]{0,50}?from \d(?:[.,]\d)?\s?% to (?:an? [^%\d]{0,20})?(\d(?:[.,]\d)?)\s?%/i);
   const m = n || x.match(/cash (?:holdings?|levels?|balances?|allocation|position)[^%.]{0,70}?(\d(?:[.,]\d)?)\s?%/i) || x.match(/(\d(?:[.,]\d)?)\s?%\s*(?:of (?:assets|aum)[^.]{0,30})?\s*(?:in )?cash/i);
   if(!m) return null; const v = parseFloat(m[1].replace(',', '.')); return v >= 2 && v <= 8 ? v : null; }
-async function robotsPermis(url){ try{ const u = new URL(url), t = await lire(`${u.origin}/robots.txt`); let pourNous = false, vu = false; const D = [], A = [];
-    for(const l of t.split(/\r?\n/)){ const m = l.replace(/#.*/, '').trim().match(/^([a-z-]+)\s*:\s*(.*)$/i); if(!m) continue; const k = m[1].toLowerCase(), v = m[2].trim();
-      if(k === 'user-agent'){ if(vu){ pourNous = false; vu = false; } if(v === '*') pourNous = true; continue; } vu = true; if(!pourNous) continue; if(k === 'disallow' && v) D.push(v); if(k === 'allow' && v) A.push(v); }
-    const p = u.pathname, lg = L => Math.max(-1, ...L.filter(x => p.startsWith(x.replace(/\*.*$/, ''))).map(x => x.length)); return lg(A) >= lg(D); }catch(e){ return true; } } // pas de robots.txt = permis
+// 22/12 : lecture selon la norme (RFC 9309) : « * » = n'importe quoi, « $ » = fin de l'adresse, la règle la plus longue l'emporte (avant : « /*?x= » était lu « tout est interdit »)
+export function robotsLire(t, url){ const u = new URL(url), p = u.pathname + u.search, D = [], A = []; let pourNous = false, vu = false;
+  for(const l of String(t).split(/\r?\n/)){ const m = l.replace(/#.*/, '').trim().match(/^([a-z-]+)\s*:\s*(.*)$/i); if(!m) continue; const k = m[1].toLowerCase(), v = m[2].trim();
+    if(k === 'user-agent'){ if(vu){ pourNous = false; vu = false; } if(v === '*') pourNous = true; continue; } if(k !== 'allow' && k !== 'disallow') continue; vu = true; if(pourNous && v) (k === 'allow' ? A : D).push(v); }
+  const va = x => new RegExp('^' + x.replace(/\$$/, '').split('*').map(y => y.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + (x.endsWith('$') ? '$' : '')).test(p), lg = L => Math.max(-1, ...L.filter(va).map(x => x.length)); return lg(A) >= lg(D); }
+async function robotsPermis(url){ let t; try{ t = await lire(`${new URL(url).origin}/robots.txt`); }catch(e){ return true; } return robotsLire(t, url); } // pas de robots.txt = permis
 // 22/11 (soir, demande du propriétaire : d'autres sources fiables) : c. Newsquawk (service d'information financière qui autorise
 // explicitement les robots dans son robots.txt) : sa page publique des titres du jour donne chaque mois un titre du type
 // « BofA Fund Manager Survey … cash levels are at 3.6% ». La page ne garde qu'environ une journée de titres : le robot la relit
