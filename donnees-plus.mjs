@@ -5,7 +5,10 @@
 import { inflateRawSync } from 'node:zlib';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36';
 const OZ_T = 32150.7466; // onces dans une tonne
-const lire = async (url, binaire) => { const r = await fetch(url, { headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(90000) }); if(!r.ok) throw new Error(url.split('/')[2] + ' ' + r.status); return binaire ? Buffer.from(await r.arrayBuffer()) : r.text(); };
+// 22/12 : séries INSEE marquées « Série arrêtée » par l'INSEE lui-même (titre officiel), notées à chaque lecture : { code: vrai / faux }
+export const inseeArretees = {};
+const inseeNoter = t => { for(const m of String(t).matchAll(/<Series [^>]*>/g)){ const id = (m[0].match(/IDBANK="(\d+)"/) || [])[1]; if(id) inseeArretees[id] = /TITLE_FR="[^"]*Série arrêtée/i.test(m[0]); } return t; };
+const lire = async (url, binaire) => { const r = await fetch(url, { headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(90000) }); if(!r.ok) throw new Error(url.split('/')[2] + ' ' + r.status); return binaire ? Buffer.from(await r.arrayBuffer()) : (/bdm\.insee\.fr/.test(url) ? inseeNoter(await r.text()) : r.text()); };
 const moisPlus = (k, n) => { const [y, m] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
 
 // ---- or des banques centrales (FMI, données IRFCL : volume d'or en onces) ----
@@ -94,12 +97,14 @@ export async function releveInitiesListe(symboles){
   return out;
 }
 
-// ---- défaillances d'entreprises en France (INSEE, nombre mensuel corrigé des variations saisonnières) ----
+// ---- défaillances d'entreprises en France (INSEE) ----
+// 22/12 : la série mensuelle corrigée (001656092) a été arrêtée par l'INSEE en juillet 2026 ; remplacée par son total officiel sur 12 mois
+// (001656101, depuis 1990), affiché tel quel, sans calcul. La Banque de France est plus récente de 2 mois mais son site refuse les robots.
 export async function releveDefaillances(){
-  const t = await lire('https://bdm.insee.fr/series/sdmx/data/SERIES_BDM/001656092?startPeriod=2005-01');
-  const mois = {}; for(const m of t.matchAll(/TIME_PERIOD="(\d{4}-\d{2})" OBS_VALUE="([\d.]+)"/g)) mois[m[1]] = +m[2];
-  if(Object.keys(mois).length < 120) throw new Error('INSEE : historique trop court');
-  return { at: Date.now(), mois };
+  const t = await lire('https://bdm.insee.fr/series/sdmx/data/SERIES_BDM/001656101');
+  const cumul = {}; for(const m of t.matchAll(/TIME_PERIOD="(\d{4}-\d{2})" OBS_VALUE="([\d.]+)"/g)) cumul[m[1]] = +m[2];
+  if(Object.keys(cumul).length < 120) throw new Error('INSEE : historique trop court');
+  return { at: Date.now(), cumul };
 }
 
 // ---- Europe et France (17/10) : inflation hors tabac (INSEE), €STR, stress financier (BCE), taux des crédits immobiliers ----

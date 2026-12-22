@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core';
 import { cle, chiffre, dechiffre } from './chiffre.mjs';
 import { vapidKeys, enregistrer, alertes } from './alertes.mjs';
 import { relevePieces, releveSitesUtilisateur, verifierLivraison, releveFraisComparateur, verifierOffres, cleSite, ebayActif, ebayTester, ebayMarche, ebayAppels, ebayQuotaRestant, ebayQuotaAtteint } from './pieces.mjs';
-import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire } from './donnees-plus.mjs';
+import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees } from './donnees-plus.mjs';
 
 const t0 = Date.now();
 const say = m => console.log(`[${Math.round((Date.now()-t0)/1000)} s] ${m}`);
@@ -237,7 +237,7 @@ try{
     if(!O.bc || Date.now() - O.bc.at > 20*3600000){ try{ O.bc = await releveOrBanques(); neuf = true; }catch(e){ say('or des banques centrales : ' + e.message); } }
     if(!O.etf || Date.now() - O.etf.at > 20*3600000){ try{ O.etf = await releveOrEtf(); neuf = true; }catch(e){ say('or des ETF : ' + e.message); } }
     if(!O.eu || Date.now() - O.eu.at > 20*3600000){ try{ const n = await releveEurope(); if(!n.ipc && O.eu && O.eu.ipc) n.ipc = O.eu.ipc; /* 28/11 : on garde l'ancien indice si l'INSEE ne répond pas */ if(n.errIpc) say('Europe : ' + n.errIpc); O.eu = n; neuf = true; }catch(e){ say('Europe (INSEE, BCE) : ' + e.message); } }
-    if(!O.def || Date.now() - O.def.at > 20*3600000){ try{ O.def = await releveDefaillances(); neuf = true; }catch(e){ say('défaillances d\'entreprises : ' + e.message); } }
+    if(!O.def || !O.def.cumul || Date.now() - O.def.at > 20*3600000){ try{ O.def = await releveDefaillances(); neuf = true; }catch(e){ say('défaillances d\'entreprises : ' + e.message); } }
     // 22/11 : signaux de capitulation du cours « Le marnage » (reprise générale des actions, liquidités des gérants), une fois par jour
     // 22/11 (vérification) : chaque signal à part ; reprise générale une fois par jour ; liquidités des gérants : nouvel essai toutes les 6 h
     // tant que le chiffre manque (ou après une erreur), sinon une fois par jour ; un chiffre trouvé est gardé 40 jours s'il n'y en a pas de nouveau
@@ -269,6 +269,7 @@ try{
       catch(e){ say('prix officiels des métaux : ' + String(e.message).slice(0, 70)); O.refm = { ...(O.refm || {}), at: Date.now() - 14*3600000 }; neuf = true; } }
     // 23/10 : nouvelles données (taux, INSEE, carburants, or de Shanghai et de Londres, crypto), chacune une fois par jour
     try{ const N = await releveNouveaux(O.nv); if(JSON.stringify(N.o) !== JSON.stringify(O.nv || {})){ O.nv = N.o; neuf = true; } if(N.err.length) say('nouvelles données : ' + N.err.join(' ; ')); }catch(e){ say('nouvelles données : relevé impossible'); }
+    if(Object.keys(inseeArretees).length){ O.arret = { ...(O.arret || {}), ...inseeArretees }; delete O.arret['001656092']; neuf = true; const L = Object.keys(O.arret).filter(k => O.arret[k]); if(L.length) say('séries arrêtées par l\'INSEE : ' + L.join(', ')); }
     if(neuf) await ecrit('mt_or_plus', O);
     // 11/11 : prix de l'immobilier dans la commune choisie (donnée personnelle : jamais nommée dans ce journal public)
     try{ const lieu = perso.mt_immo_lieu ? JSON.parse(perso.mt_immo_lieu) : null; if(lieu && lieu.code){ const avant = await lit('mt_immo_stats'), forcer = avant && +perso.mt_immo_forcer > (avant.at || 0); if(forcer) say('immobilier : relecture demandée depuis l\'appli'); const S = await releveImmo(lieu.code, avant && avant.code === lieu.code && !forcer ? avant : null); if(S !== avant){ await ecrit('mt_immo_stats', S); say('immobilier : ventes relues'); } } }catch(e){ say('immobilier : relevé impossible (' + String(e.message || '').replace(/\d{5}/g, '…').slice(0, 60) + ')'); }
@@ -338,7 +339,7 @@ try{
     // 16/10 : pages dont la présentation a changé (mises de côté, source de secours utilisée)
     try{ o.fmt = Object.entries(JSON.parse(localStorage.getItem('mt_format_ko')||'{}')).filter(([, e]) => e && e.n >= 3).map(([k]) => k.split('?')[0].slice(0, 70)); }catch(e){}
     // 17/10 : séries encore anormalement anciennes après les essais de réparation (source d'origine, remplaçante FRED, relais de marché)
-    try{ o.retard = typeof getStaleDataList==='function' ? getStaleDataList().map(x => (x.label || x.key).slice(0, 60)) : null; }catch(e){}
+    try{ o.retard = typeof getStaleDataList==='function' ? getStaleDataList().map(x => (x.label || x.key).slice(0, 60)) : null; const A = (JSON.parse(localStorage.getItem('mt_or_plus') || '{}') || {}).arret || {}; if(o.retard) Object.keys(A).filter(k => A[k]).forEach(k => o.retard.push('INSEE : série ' + k + ' arrêtée par l\'INSEE')); }catch(e){}
     // 09/10 (n°13) : contrôles de cohérence en désaccord
     try{ o.xc = (window.__xcheck || []).filter(x => x && x.ok === false).map(x => x.name.replace(/\s*\(\d{2}\/\d{2}\/\d{4}\)/, '')); }catch(e){}
     // 09/10 (n°10) : bulletin du matin (5 lignes)
@@ -461,6 +462,9 @@ try{
   // 3) on récupère l'état (filtré) et on le chiffre
   // 04/12 : relu en plusieurs fois (paquets de 300 entrées) pour ne jamais faire un seul énorme bloc ; les copies brutes des réponses
   // des sites (mt_netcache_) ne sont gardées que 4 jours (12 pour le reste) : elles servent seulement à éviter de redemander tout de suite
+  // 22/12 : registre des dates (dernière date de chaque donnée) enregistré exprès avant la photo finale : il restait vieux de plusieurs jours
+  try{ const r = await page.evaluate(() => { const lire = () => { try{ return JSON.parse(localStorage.getItem('mt_data_freshness') || '{}'); }catch(e){ return {}; } }, F = window.__dataFreshness || {}, A = lire(), diff = Object.keys(F).filter(k => !A[k] || A[k].last !== F[k].last).length; let err = ''; try{ localStorage.setItem('mt_data_freshness', JSON.stringify(F)); }catch(e){ err = e.name; if(typeof safeSetItem === 'function' && safeSetItem('mt_data_freshness', JSON.stringify(F))) err += ' (réglé)'; } let n = 0; for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); n += k.length + localStorage.getItem(k).length; } return { t: Object.keys(F).length, diff, err, n }; });
+    say(`registre des dates : ${r.t} données, ${r.diff} pas encore enregistrée(s)${r.err ? ', erreur ' + r.err : ''} · petit stockage ${(r.n / 1e6).toFixed(1)} sur 5,2 millions de caractères`); }catch(e){ say('registre des dates : ' + String(e.message).slice(0, 80)); }
   const st = { ls: await page.evaluate(reSrc => { const re = new RegExp(reSrc), ls = {}; for(let i=0;i<localStorage.length;i++){ const k = localStorage.key(i); if(re.test(k)) ls[k] = localStorage.getItem(k); } return ls; }, KEEP_LS.source), idb: {} };
   await page.evaluate(() => { window.__robotDb = () => new Promise(res => { const rq = indexedDB.open('mt_cache_db', 1); rq.onupgradeneeded = () => rq.result.createObjectStore('cache'); rq.onsuccess = () => res(rq.result); rq.onerror = () => res(null); }); });
   const cles = await page.evaluate(async () => { const db = await window.__robotDb(); if(!db) return []; return await new Promise(res => { const r = db.transaction('cache', 'readonly').objectStore('cache').getAllKeys(); r.onsuccess = () => { db.close(); res(r.result.map(String)); }; r.onerror = () => { db.close(); res([]); }; }); });
