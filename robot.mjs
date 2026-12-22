@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core';
 import { cle, chiffre, dechiffre } from './chiffre.mjs';
 import { vapidKeys, enregistrer, alertes } from './alertes.mjs';
 import { relevePieces, releveSitesUtilisateur, verifierLivraison, releveFraisComparateur, verifierOffres, cleSite, ebayActif, ebayTester, ebayMarche, ebayAppels, ebayQuotaRestant, ebayQuotaAtteint } from './pieces.mjs';
-import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees, appliquerRemplacements } from './donnees-plus.mjs';
+import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees, appliquerRemplacements, releveLivrets, releveNotesFrance } from './donnees-plus.mjs';
 
 const t0 = Date.now();
 const say = m => console.log(`[${Math.round((Date.now()-t0)/1000)} s] ${m}`);
@@ -28,8 +28,12 @@ try{ const m = html.match(/\(\/\*__EMPREINTES__\*\/(\{[^)]*\})\)/), E = m ? JSON
   if(Object.keys(E).length){ const { createHash } = await import('node:crypto'); integrite = Object.keys(E).filter(f => !existsSync(f) || createHash('sha256').update(readFileSync(f)).digest('hex') !== E[f]); }
 }catch(e){}
 let prev = null;
+const SECOURS = +process.env.SECOURS || 0; // 22/12 : nombre d'échecs d'affilée (reparer.mjs) : à partir de 4, démarrage allégé
 // 17/10 : un état présent mais illisible arrête le robot (avant, il repartait de zéro et écrasait tout l'historique)
 if(existsSync('site/data.enc')){ try{ prev = JSON.parse(await dechiffre(key, readFileSync('site/data.enc', 'utf8'))); }catch(e){ say('état précédent illisible : passage arrêté pour ne rien effacer'); process.exit(1); } }
+// 22/12 : réparation automatique (le 02/12, un état trop lourd avait bloqué le robot 2 jours) : après 4 échecs d'affilée, les copies de travail
+// (relues ensuite à leur source) ne sont pas remises ; après 8, aucune mémoire provisoire. L'historique et les réglages sont toujours gardés.
+if(SECOURS >= 4 && prev && prev.idb){ const n0 = Object.keys(prev.idb).length; prev.idb = SECOURS >= 8 ? {} : Object.fromEntries(Object.entries(prev.idb).filter(([k]) => !/^mt_(netcache|dailycache)_/.test(k))); say(`démarrage allégé après ${SECOURS} échecs : ${n0 - Object.keys(prev.idb).length} copies de travail écartées sur ${n0}`); }
 // tes données personnelles (stock de métaux…) : lues seulement pour calculer la valeur du jour, jamais recopiées en clair
 const PERSO = /^mt_(metals_(or|argent|cuivre)|metal_objectif_|dca_plan|fonds_euros|watchlist|trad_rule|temp_exclus|temp_util|pieces_choix|pieces_sites|pieces_cibles|pieces_perso|ebay_reglages|ebay_lien_demande|fisc_dates|pro_dessins|repl_demande)/; // 16/10 : + ta règle pour les actions, tes choix d'indicateurs comptés dans les températures
 let perso = {};
@@ -257,6 +261,8 @@ try{
     // 24/11 (demande du propriétaire : les mises à jour faites par le robot lui-même) : calendrier officiel des réunions de la Fed et taux
     // officiel de la taxe sur les métaux précieux (douanes), relus chaque semaine ; un taux qui change est noté (notification + Santé)
     const semaine = 7*86400000;
+    // 22/12 (demande du propriétaire : tout doit marcher sans Claude) : collecte et taux des livrets (Caisse des Dépôts), note de la dette de la France : une fois par jour
+    for(const [k, f, nom] of [['livrets', releveLivrets, 'livrets d\'épargne'], ['notes', releveNotesFrance, 'note de la France']]) if(!O[k] || Date.now() - (O[k].at || 0) > 20*3600000){ try{ const N = await f(); if(k === 'notes' && O.notes) N.n = { ...O.notes.n, ...N.n }; O[k] = N; neuf = true; say(`${nom} : relevé fait (${Object.keys(N.m || N.n).length})`); }catch(e){ say(nom + ' : ' + String(e.message).slice(0, 70)); if(O[k]) O[k].at = Date.now() - 14*3600000; } }
     if(!O.fomc || Date.now() - (O.fomc.at || 0) > semaine){ try{ O.fomc = await releveFomc(); neuf = true; say(`calendrier de la Fed relu : ${(O.fomc.r || []).length} réunion(s)`); }catch(e){ say('calendrier de la Fed : ' + String(e.message).slice(0, 70)); O.fomc = { ...(O.fomc || {}), at: Date.now() - 6*86400000, err: String(e.message).slice(0, 80) }; neuf = true; } }
     if(!O.taxes || Date.now() - (O.taxes.at || 0) > semaine){ try{ const T = await releveTaxeMetaux(), a = O.taxes; O.taxes = { ...T, change: a && a.taxe != null && (a.taxe !== T.taxe || a.crds !== T.crds) ? { avant: [a.taxe, a.crds], at: Date.now() } : (a && a.change) || null }; neuf = true; say(`taxe sur les métaux relue : ${T.taxe} % + CRDS ${T.crds} %`); }
       catch(e){ say('taxe sur les métaux précieux : ' + String(e.message).slice(0, 70)); O.taxes = { ...(O.taxes || {}), at: Date.now() - 6*86400000, err: String(e.message).slice(0, 80) }; neuf = true; } }
@@ -376,6 +382,8 @@ try{
     }
   }catch(e){ say('contrôle des liens impossible'); }
   jour.integrite = integrite; jour.avis = avis;
+  // 22/12 : date de la dernière publication de l'appli (la mise à jour mensuelle en fait au moins une par mois) et note de la France
+  { const m = html.match(/\(\/\*__PUBLIE_LE__\*\/(\d+)\)/); jour.publieLe = m ? +m[1] : null; } try{ jour.notesFr = await page.evaluate(() => { try{ autonomieAppliquer(); }catch(e){} return Object.entries(NOTE_FR).map(([a, x]) => `${a} : ${x.note}, perspective ${x.persp}`); }); }catch(e){}
   // 11/11 (soir) : appareils qui synchronisent ton Carnet (un relevé par appareil dans le coffre) : notification si un nouveau apparaît
   try{ jour.appareils = Object.entries(perso).filter(([k, v]) => /^mt_appareil_[a-z0-9]{8,}$/.test(k) && v && v !== 'null').map(([k, v]) => { const x = JSON.parse(v); return { id: k.slice(12), nom: String(x.nom || 'appareil').slice(0, 60), premier: x.premier || null }; }); }catch(e){}
   // 24/10 : sources de secours (Stooq, Tiingo, relais) testées chaque semaine, chaque jour si l'une était en échec

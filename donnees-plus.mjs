@@ -26,6 +26,27 @@ const lire = async (url, binaire) => {
 const lireBrut = async (url, binaire) => { const r = await fetch(url, { headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(90000) }); if(!r.ok) throw new Error(url.split('/')[2] + ' ' + r.status); return binaire ? Buffer.from(await r.arrayBuffer()) : (/bdm\.insee\.fr/.test(url) ? inseeNoter(await r.text()) : r.text()); };
 const moisPlus = (k, n) => { const [y, m] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
 
+// ---- 22/12 (demande du propriétaire : tout doit marcher sans Claude) : livrets d'épargne et note de la France, relevés par le robot ----
+// Collecte mensuelle et taux du Livret A + LDDS et du LEP : données ouvertes officielles de la Caisse des Dépôts (aussi référencées sur data.gouv.fr),
+// publiées chaque trimestre. { m: { '2026-06': [collecte Livret A + LDDS, collecte LEP, taux Livret A, taux LEP] } }
+export function livretsLire(j){ const m = {}, a2 = v => Math.round(v*100)/100; for(const x of (j && j.results) || []){ if(!/^\d{4}-\d{2}$/.test(x.date) || !isFinite(x.flux_la_ldds) || x.flux_la_ldds == null || x.flux_lep == null) continue;
+    const t = v => v > 0 && v < 20 ? Math.round(v*100)/100 : null; if(Math.abs(x.flux_la_ldds) > 60 || Math.abs(x.flux_lep) > 40) continue; m[x.date] = [a2(x.flux_la_ldds), a2(x.flux_lep), t(x.tla_tldds_percent), t(x.tlep_percent)]; }
+  if(Object.keys(m).length < 12) throw new Error('fichier des livrets inattendu'); return m; }
+export async function releveLivrets(){ return { at: Date.now(), m: livretsLire(JSON.parse(await lire('https://opendata.caissedesdepots.fr/api/explore/v2.1/catalog/datasets/flux-et-taux-la-ldds-lep/records?order_by=date%20desc&limit=100'))) }; }
+// Note de la dette de la France : S&P lue sur deux sites (Trading Economics et countryeconomy.com), gardée seulement s'ils disent la même chose ;
+// Moody's lue sur countryeconomy.com. Fitch : aucun site lisible n'est à jour → la dernière note connue reste affichée avec sa date (rien d'inventé).
+const PERSP = { negative: 'négative', stable: 'stable', positive: 'positive' };
+const texteNet = t => String(t).replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+export function noteCountryeconomy(html, agence){ // tableau de l'agence : lignes « date, note (perspective) » ; une ligne sans note = seule la perspective a changé
+  const i = html.search(new RegExp('Rating\\s+' + agence.replace('&', '&(?:amp;)?') + '\\s+France', 'i')); if(i < 0) return null; const t = (html.slice(i).match(/<table[\s\S]*?<\/table>/) || [''])[0];
+  const L = [...t.matchAll(/<tr[\s\S]*?<\/tr>/g)].map(r => [...r[0].matchAll(/<td[\s\S]*?<\/td>/g)].map(c => texteNet(c[0]))).filter(c => /^\d{4}-\d{2}-\d{2}$/.test(c[0])).sort((a, b) => a[0] < b[0] ? 1 : -1);
+  if(!L.length) return null; const p = (L[0][1].match(/\((\w+)\)/) || [])[1], n = L.map(c => (c[1].match(/^[A-D][A-Za-z]{0,2}[1-3+-]?(?=\s|$)/) || [])[0]).find(Boolean); return n && PERSP[(p || '').toLowerCase()] ? { note: n, persp: PERSP[p.toLowerCase()], d: L[0][0] } : null; }
+export function noteTradingeconomics(html){ const m = texteNet(String(html).replace(/<(script|style)[\s\S]*?<\/\1>/g, ' ')).match(/Agency Rating Outlook Date S&P ([A-D]{1,3}[+-]?) (Negative|Stable|Positive) ([A-Z][a-z]{2} \d{2} \d{4})/);
+  return m ? { note: m[1], persp: PERSP[m[2].toLowerCase()], d: new Date(m[3] + ' UTC').toISOString().slice(0, 10) } : null; }
+export async function releveNotesFrance(){ const o = { at: Date.now(), n: {} }, [ce, te] = await Promise.all(['https://countryeconomy.com/ratings/france', 'https://tradingeconomics.com/france/rating'].map(u => lire(u).catch(() => '')));
+  const a = noteCountryeconomy(ce, 'S&P'), b = noteTradingeconomics(te), m = noteCountryeconomy(ce, "Moody's"); if(a && b && a.note === b.note && a.persp === b.persp && Math.abs(Date.parse(a.d) - Date.parse(b.d)) < 5*86400000) o.n['S&P'] = { ...a, src: 'deux sites concordants' };
+  if(m) o.n["Moody's"] = { ...m, src: 'countryeconomy.com' }; if(!Object.keys(o.n).length) throw new Error('aucune note lisible'); return o; }
+
 // ---- or des banques centrales (FMI, données IRFCL : volume d'or en onces) ----
 export async function releveOrBanques(){
   const t = await lire('https://api.imf.org/external/sdmx/2.1/data/IMF.STA,IRFCL/.IRFCLDT1_IRFCL56V_FTO.S1XS1311.M?startPeriod=2005-01');

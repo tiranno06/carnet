@@ -62,9 +62,9 @@ export function enregistrer(H, st){
   return H;
 }
 
-const AVIS = { publication: ["🛠️ Carnet : une mise à jour n'a pas pu être publiée", "L'ancienne version reste en ligne et fonctionne. Claude est prévenu."],
+const AVIS = { publication: ["🛠️ Carnet : une mise à jour n'a pas pu être publiée", "L'ancienne version reste en ligne et fonctionne : rien à faire."],
   audit: ["🩺 Carnet : la vérification de Claude a trouvé quelque chose", 'Ouvre Claude pour lire le bilan.'], action: ['💬 Carnet : Claude a besoin de ta réponse', 'Une tâche programmée attend ta décision : ouvre Claude.'],
-  checkup: ['🩺 Carnet : le contrôle de la semaine a trouvé un problème', 'Rien à faire tout de suite : dis-le à Claude à ta prochaine session, il a le détail.'],
+  checkup: ['🩺 Carnet : le contrôle de la semaine a trouvé un problème', 'Rien à faire : le robot continue ses réparations automatiques. Le détail est dans la Santé du Carnet.'],
   test: ['🔔 Carnet : test des avis de Claude réussi', 'Les avis de Claude arrivent bien sur cet appareil. Rien à faire.'] };
 export function alertes(H, st, subs){
   const A = H.alerts = H.alerts || {}; const now = parisNow();
@@ -141,6 +141,9 @@ export function alertes(H, st, subs){
     Object.keys(A.retard).forEach(n => { if(!R.has(n)){ if(A.retard[n].dit) msgs.repare.push(n); delete A.retard[n]; } }); }
   // 22/12 : série arrêtée remplacée automatiquement : prévenu une fois, avec le nom de la remplaçante (1er passage : simple relevé)
   msgs.rempl = []; if(Array.isArray(st.rempl)){ const c = new Set(st.rempl); if(A.rempl) msgs.rempl = st.rempl.filter(x => !A.rempl.includes(x)); A.rempl = [...c]; }
+  // 22/12 : la publication mensuelle automatique n'est plus passée depuis 75 jours → prévenu une fois par mois (l'appli marche toujours) ; note de la France changée
+  msgs.publi = 0; if(st.publieLe && Date.now() - st.publieLe > 75*86400000){ if(!A.publi || Date.now() - A.publi > 30*86400000){ A.publi = Date.now(); msgs.publi = Math.floor((Date.now() - st.publieLe) / 86400000); } } else if(st.publieLe) delete A.publi;
+  msgs.notesFr = []; if(Array.isArray(st.notesFr) && st.notesFr.length){ if(A.notesFr) msgs.notesFr = st.notesFr.filter(x => !A.notesFr.includes(x)); A.notesFr = st.notesFr.slice(); }
   // 3 decies (17/10). désaccord entre le prix et les indicateurs : prévenu quand il apparaît (ou change de sens)
   msgs.div = [];
   if(st.div && typeof st.div === 'object'){ A.div = A.div || {}; const NOMS = { traditional:'📈 Actions', france:'🇫🇷 France', metals:'🥇 Or', crypto:'◈ Bitcoin' };
@@ -270,7 +273,7 @@ export function alertes(H, st, subs){
     if(pr.zones && msgs.zones.length) parts.push(...msgs.zones);
     if(pr.prevision && msgs.prevision.length) parts.push(...msgs.prevision);
     if(parts.length) out.push({ s, title: parts.length === 1 ? 'Carnet : un changement' : `Carnet : ${parts.length} changements`, body: parts.join('\n'), url: msgs.prevision.length && pr.prevision ? './?vue=prevision' : './', tag:'carnet-alerte' });
-    if(msgs.integrite.length) out.push({ s, title:'🛡️ Carnet : fichiers du site modifiés', body: 'Différents de la dernière publication : ' + msgs.integrite[0] + ". Si ce n'est pas une mise à jour de ta part ou de Claude, demande une vérification à Claude Code avant de saisir ton mot de passe.", url:'./', tag:'carnet-integrite' });
+    if(msgs.integrite.length) out.push({ s, title:'🛡️ Carnet : fichiers du site modifiés', body: 'Différents de la dernière publication : ' + msgs.integrite[0] + ". Si ce n'est pas une mise à jour de ta part ou de Claude, ne saisis pas ton mot de passe : sur GitHub, dépôt carnet, regarde qui a fait la dernière modification (Commits) et change ton mot de passe GitHub si ce n'est pas toi.", url:'./', tag:'carnet-integrite' });
     if(msgs.taxes.length) out.push({ s, title: '🧾 Carnet : l\'impôt sur les métaux a changé', body: msgs.taxes[0], url: './?vue=mymetals', tag: 'carnet-taxes' });
     if(pr.zones && msgs.baisses.length) out.push({ s, title: msgs.baisses.length === 1 ? '📉 Carnet : un prix a baissé' : `📉 Carnet : ${msgs.baisses.length} prix ont baissé`, body: msgs.baisses.slice(0, 6).join('\n') + '\nVérifie l\'annonce avant d\'acheter.', url:'./?vue=mymetals', tag:'carnet-baisse' });
     if(pr.zones && msgs.affaires.length) out.push({ s, title:'🔥 Carnet : bonne affaire sur une pièce d\'or', body: msgs.affaires.join('\n') + '\nPrix affiché hors livraison ; vérifie sur le site avant d\'acheter.', url:'./?vue=mymetals', tag:'carnet-affaire' });
@@ -278,7 +281,7 @@ export function alertes(H, st, subs){
     if(msgs.creux.length) out.push({ s, title:'🚨 Carnet : signaux de creux du marché', body: msgs.creux.join('\n') + "\nRègle des cours BREIZH TRADE, pas testée sur le passé par le Carnet : regarde le cadre rouge de l'accueil et 🛒 Mes achats.", url:'./', tag:'carnet-creux' });
     if(msgs.ebayCle.length) out.push({ s, title:'🛍️ Carnet : clé eBay refusée', body:'eBay refuse la clé de son API (' + msgs.ebayCle[0] + '). Les offres eBay ne sont plus mises à jour. Vérifie le secret EBAY_CLE du dépôt carnet.', url:'./?vue=mymetals', tag:'carnet-ebay' });
     if(pr.pannes && msgs.secoursOk.length) out.push({ s, title:'✅ Carnet : sources de secours de nouveau en état', body: msgs.secoursOk[0] + ' répond de nouveau.', url:'./', tag:'carnet-secours' });
-    if(pr.pannes && msgs.lent.length) out.push({ s, title:'⏱️ Carnet : le robot ralentit', body: msgs.lent.join('\n') + '. Rien n\'est cassé pour l\'instant ; Claude regardera lors de son audit.', url:'./', tag:'carnet-lent' });
+    if(pr.pannes && msgs.lent.length) out.push({ s, title:'⏱️ Carnet : le robot ralentit', body: msgs.lent.join('\n') + '. Rien n\'est cassé : si un jour il échoue, il redémarre tout seul en version allégée.', url:'./', tag:'carnet-lent' });
     msgs.avis.forEach(c => out.push({ s, title: AVIS[c][0], body: AVIS[c][1], url:'./', tag:'carnet-avis-' + c }));
     if(msgs.appareil.length) out.push({ s, title:'📱 Carnet : nouvel appareil', body:'Ton Carnet vient d\'être synchronisé sur un nouvel appareil : ' + msgs.appareil.join(' ; ') + '. Si ce n\'est pas toi, change ton mot de passe tout de suite.', url:'./', tag:'carnet-appareil' });
     if(pr.gave && msgs.gave.length) out.push({ s, title: msgs.gave.length === 1 ? '🧭 Carnet : changement de saison (Charles Gave)' : `🧭 Carnet : ${msgs.gave.length} changements de saison (Charles Gave)`, body: msgs.gave.join('\n') + '\nDétail : onglet Cours, « Les 4 saisons de Charles Gave ».', url:'./', tag:'carnet-gave' });
@@ -294,8 +297,10 @@ export function alertes(H, st, subs){
     if(pr.suivi && msgs.wl.length) out.push({ s, title: msgs.wl.length === 1 ? '👀 Carnet : ta liste de suivi' : `👀 Carnet : ${msgs.wl.length} alertes de ta liste de suivi`, body: msgs.wl.join('\n'), url:'./', tag:'carnet-suivi' });
     if(pr.suivi && msgs.pro.length) out.push({ s, title: msgs.pro.length === 1 ? '📐 Carnet : analyse pro' : `📐 Carnet : ${msgs.pro.length} alertes de l'analyse pro`, body: msgs.pro.slice(0, 6).join('\n') + '\nÀ regarder dans l\'onglet 📐 Analyse pro : ce n\'est pas un ordre d\'achat ou de vente.', url: './?vue=pro', tag: 'carnet-pro' });
     if(pr.suivi && msgs.wlv.length) out.push({ s, title: msgs.wlv.length === 1 ? '👀 Carnet : un verdict de ta liste de suivi a changé' : `👀 Carnet : ${msgs.wlv.length} verdicts de ta liste de suivi ont changé`, body: msgs.wlv.join('\n') + '\nCe que disait le passé, pas une garantie.', url:'./', tag:'carnet-wlv' });
-    if(pr.pannes && msgs.retard.length) out.push({ s, title:'🕰️ Carnet : donnée toujours en retard', body: msgs.retard.join(', ') + " — pas de nouvelle publication depuis bien plus longtemps que d'habitude, et aucune source de remplacement trouvée depuis 1 jour. Le Carnet continue de chercher ; demande « révision du tableau de bord » à Claude Code si ça dure.", url:'./', tag:'carnet-retard' });
+    if(pr.pannes && msgs.retard.length) out.push({ s, title:'🕰️ Carnet : donnée toujours en retard', body: msgs.retard.join(', ') + " — pas de nouvelle publication depuis bien plus longtemps que d'habitude, et aucune source de remplacement trouvée depuis 1 jour. La dernière valeur connue reste affichée avec sa date et le Carnet continue de chercher tout seul : rien à faire.", url:'./', tag:'carnet-retard' });
     if(pr.pannes && msgs.repare.length) out.push({ s, title:'✅ Carnet : donnée de nouveau à jour', body: msgs.repare.join(', '), url:'./', tag:'carnet-retard' });
+    if(pr.pannes && msgs.publi) out.push({ s, title:'🛠️ Carnet : la mise à jour mensuelle ne passe plus', body: `Dernière publication il y a ${msgs.publi} jours. L'appli et les données continuent de fonctionner. Pour relancer : GitHub › atelier › Actions › Publier › Run workflow.`, url:'./', tag:'carnet-publi' });
+    if(pr.agenda && msgs.notesFr.length) out.push({ s, title:'🇫🇷 Carnet : la note de la dette de la France a changé', body: msgs.notesFr.join('\n') + '\nCela secoue parfois la Bourse de Paris quelques jours, rarement plus : pas une raison de changer tes achats.', url:'./', tag:'carnet-note-fr' });
     if(pr.pannes && msgs.rempl.length) out.push({ s, title:'🔁 Carnet : série arrêtée remplacée', body: msgs.rempl.slice(0, 4).join('\n') + '\nLa nouvelle série officielle a été comparée à l\'ancienne avant d\'être adoptée. Rien à faire.', url:'./', tag:'carnet-rempl' });
     if(pr.pannes && msgs.format.length) out.push({ s, title:'🧩 Carnet : un site a changé sa présentation', body: msgs.format.join(', ') + ' — le Carnet ne reconnaît plus la page : il utilise la source de secours (ou la dernière valeur connue) et réessaie toutes les 6 h.', url:'./', tag:'carnet-format' });
     if(pr.pannes && msgs.liens.length) out.push({ s, title:'🔗 Carnet : lien de vérification cassé', body: msgs.liens[0] + ' — détail dans Réglages › Avancé › Liens de vérification.', url:'./', tag:'carnet-liens' });

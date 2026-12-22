@@ -82,7 +82,7 @@ if(vu){
   say(`données visibles mises à jour il y a ${ageH.toFixed(1)} h`);
   let msg = null;
   if(echecsSuite >= 4 && (!etat.panne || now - etat.panne >= 12*H)){
-    msg = { title: '🔴 Carnet : le robot échoue', body: `Ses ${echecsSuite} derniers passages ont échoué : les données ne se mettent plus à jour (dernière mise à jour il y a ${Math.floor(ageH)} h). Le Carnet continue de se mettre à jour lui-même quand tu l'ouvres.`, tag: 'carnet-veilleur' };
+    msg = { title: '🔴 Carnet : le robot échoue', body: `Ses ${echecsSuite} derniers passages ont échoué : les données ne se mettent plus à jour (dernière mise à jour il y a ${Math.floor(ageH)} h). Il redémarre maintenant en version allégée pour se réparer seul : rien à faire. Le Carnet se met aussi à jour quand tu l'ouvres.`, tag: 'carnet-veilleur' };
     etat.panne = now; etat.debut = etat.debut || vu; etat.alerte = etat.alerte || now; modif = true;
   } else if(ageH >= SEUIL && (!etat.alerte || now - etat.alerte >= 24*H)){
     msg = { title: '⚠️ Carnet : le robot est en retard', body: `Les données n'ont pas été mises à jour depuis ${Math.floor(ageH)} h.` + (relancer.size ? ' Un passage coincé a été annulé et relancé.' : ' Le tableau affiche les dernières valeurs connues.'), tag: 'carnet-veilleur' };
@@ -126,7 +126,7 @@ try{
   const ageH = der ? (now - Date.parse(der.created_at)) / H : 99;
   let msg = null;
   if(ageH > 2 && (!etat.cron || now - etat.cron >= 24*H)){
-    msg = { title: '⚠️ Carnet : le lancement automatique du robot est en panne', body: `Ni le métronome ni cron-job.org n'ont lancé le robot depuis ${ageH >= 99 ? 'longtemps' : Math.floor(ageH) + ' h'}. Le veilleur relance le métronome ; si ça dure, demande « révision du tableau de bord » à Claude Code. En attendant, GitHub lance encore le robot de temps en temps.`, tag: 'carnet-cron' };
+    msg = { title: '⚠️ Carnet : le lancement automatique du robot est en panne', body: `Ni le métronome ni cron-job.org n'ont lancé le robot depuis ${ageH >= 99 ? 'longtemps' : Math.floor(ageH) + ' h'}. Le veilleur relance le métronome tout seul. En attendant, GitHub lance encore le robot de temps en temps.`, tag: 'carnet-cron' };
     etat.cron = now; modif = true; say(`déclencheur extérieur muet depuis ${ageH.toFixed(1)} h`);
   } else if(ageH <= 2 && etat.cron){
     msg = { title: '✅ Carnet : le lancement automatique du robot remarche', body: 'Le robot est de nouveau lancé toutes les 20 minutes.', tag: 'carnet-cron' };
