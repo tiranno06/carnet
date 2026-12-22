@@ -139,6 +139,8 @@ export function alertes(H, st, subs){
   if(Array.isArray(st.retard)){ A.retard = A.retard || {}; const R = new Set(st.retard);
     R.forEach(n => { const e = A.retard[n] || (A.retard[n] = { d: Date.now() }); if(!e.dit && Date.now() - e.d > 24*3600000){ e.dit = 1; msgs.retard.push(n); } });
     Object.keys(A.retard).forEach(n => { if(!R.has(n)){ if(A.retard[n].dit) msgs.repare.push(n); delete A.retard[n]; } }); }
+  // 22/12 : série arrêtée remplacée automatiquement : prévenu une fois, avec le nom de la remplaçante (1er passage : simple relevé)
+  msgs.rempl = []; if(Array.isArray(st.rempl)){ const c = new Set(st.rempl); if(A.rempl) msgs.rempl = st.rempl.filter(x => !A.rempl.includes(x)); A.rempl = [...c]; }
   // 3 decies (17/10). désaccord entre le prix et les indicateurs : prévenu quand il apparaît (ou change de sens)
   msgs.div = [];
   if(st.div && typeof st.div === 'object'){ A.div = A.div || {}; const NOMS = { traditional:'📈 Actions', france:'🇫🇷 France', metals:'🥇 Or', crypto:'◈ Bitcoin' };
@@ -294,6 +296,7 @@ export function alertes(H, st, subs){
     if(pr.suivi && msgs.wlv.length) out.push({ s, title: msgs.wlv.length === 1 ? '👀 Carnet : un verdict de ta liste de suivi a changé' : `👀 Carnet : ${msgs.wlv.length} verdicts de ta liste de suivi ont changé`, body: msgs.wlv.join('\n') + '\nCe que disait le passé, pas une garantie.', url:'./', tag:'carnet-wlv' });
     if(pr.pannes && msgs.retard.length) out.push({ s, title:'🕰️ Carnet : donnée toujours en retard', body: msgs.retard.join(', ') + " — pas de nouvelle publication depuis bien plus longtemps que d'habitude, et aucune source de remplacement trouvée depuis 1 jour. Le Carnet continue de chercher ; demande « révision du tableau de bord » à Claude Code si ça dure.", url:'./', tag:'carnet-retard' });
     if(pr.pannes && msgs.repare.length) out.push({ s, title:'✅ Carnet : donnée de nouveau à jour', body: msgs.repare.join(', '), url:'./', tag:'carnet-retard' });
+    if(pr.pannes && msgs.rempl.length) out.push({ s, title:'🔁 Carnet : série arrêtée remplacée', body: msgs.rempl.slice(0, 4).join('\n') + '\nLa nouvelle série officielle a été comparée à l\'ancienne avant d\'être adoptée. Rien à faire.', url:'./', tag:'carnet-rempl' });
     if(pr.pannes && msgs.format.length) out.push({ s, title:'🧩 Carnet : un site a changé sa présentation', body: msgs.format.join(', ') + ' — le Carnet ne reconnaît plus la page : il utilise la source de secours (ou la dernière valeur connue) et réessaie toutes les 6 h.', url:'./', tag:'carnet-format' });
     if(pr.pannes && msgs.liens.length) out.push({ s, title:'🔗 Carnet : lien de vérification cassé', body: msgs.liens[0] + ' — détail dans Réglages › Avancé › Liens de vérification.', url:'./', tag:'carnet-liens' });
     if(pr.agenda && msgs.agenda.length) out.push({ s, title:'📅 Carnet : demain, annonce importante', body: msgs.agenda[0], url:'./', tag:'carnet-agenda' });

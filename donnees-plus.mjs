@@ -8,7 +8,22 @@ const OZ_T = 32150.7466; // onces dans une tonne
 // 22/12 : séries INSEE marquées « Série arrêtée » par l'INSEE lui-même (titre officiel), notées à chaque lecture : { code: vrai / faux }
 export const inseeArretees = {};
 const inseeNoter = t => { for(const m of String(t).matchAll(/<Series [^>]*>/g)){ const id = (m[0].match(/IDBANK="(\d+)"/) || [])[1]; if(id) inseeArretees[id] = /TITLE_FR="[^"]*Série arrêtée/i.test(m[0]); } return t; };
-const lire = async (url, binaire) => { const r = await fetch(url, { headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(90000) }); if(!r.ok) throw new Error(url.split('/')[2] + ' ' + r.status); return binaire ? Buffer.from(await r.arrayBuffer()) : (/bdm\.insee\.fr/.test(url) ? inseeNoter(await r.text()) : r.text()); };
+// 22/12 : séries remplacées automatiquement par l'appli (13c, `mt_fred_repl_autres`) : toute lecture INSEE / BCE d'une série remplacée renvoie
+// l'ancienne série PROLONGÉE par la remplaçante (mise à la même échelle si c'est un indice changé de base), dans le même format.
+let remplacees = {};
+export function appliquerRemplacements(M){ remplacees = {}; Object.values(M || {}).forEach(r => { if(r && r.code && r.to && r.to !== r.code) remplacees[r.code] = { to: r.to, a: r.a != null ? r.a : 1 }; }); return Object.keys(remplacees).length; }
+export function prolongerSerie(ancien, nouveau, a = 1){ const ech = v => a === 1 ? String(v) : String(+(+v * a).toFixed(6));
+  if(/<Obs /.test(nouveau)){ const P = t => [...String(t || '').matchAll(/<Obs [^>]*TIME_PERIOD="([^"]+)"[^>]*OBS_VALUE="(-?[\d.]+)"/g)].map(m => [m[1], m[2]]), N = P(nouveau), A = P(ancien);
+    const der = A.map(x => x[0]).sort().pop() || '', X = N.filter(x => x[0] > der).map(([d, v]) => `<Obs TIME_PERIOD="${d}" OBS_VALUE="${ech(v)}"/>`).join('\n');
+    return A.length ? ancien.replace(/<Series [^>]*>/, m => m + '\n' + X) : `<Series IDBANK="remplacante">\n${X}\n</Series>`; }
+  const L = t => String(t || '').trim().split(/\r?\n/).map(l => l.split(',')), N = L(nouveau), hN = N[0], tN = hN.indexOf('TIME_PERIOD'), vN = hN.indexOf('OBS_VALUE'); if(tN < 0 || vN < 0) return ancien || nouveau;
+  const A = ancien ? L(ancien) : [hN], hA = A[0], tA = hA.indexOf('TIME_PERIOD'), vA = hA.indexOf('OBS_VALUE'), der = A.slice(1).map(c => c[tA]).sort().pop() || '';
+  N.slice(1).filter(c => c[tN] > der && c[vN] !== '' && isFinite(+c[vN])).forEach(c => { const o = hA.map(() => ''); o[tA] = c[tN]; o[vA] = ech(c[vN]); A.push(o); }); return A.map(c => c.join(',')).join('\n'); }
+const lire = async (url, binaire) => {
+  const code = !binaire && (/SERIES_BDM\/(\d+)/.exec(url) || /ecb\.europa\.eu\/service\/data\/([^?]+)/.exec(url) || [])[1], R = code && remplacees[code];
+  if(!R) return lireBrut(url, binaire);
+  const N = await lireBrut(url.replace(code, R.to)); let A = ''; try{ A = await lireBrut(url); }catch(e){ /* ancienne série supprimée : la remplaçante seule */ } return prolongerSerie(A, N, R.a); };
+const lireBrut = async (url, binaire) => { const r = await fetch(url, { headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(90000) }); if(!r.ok) throw new Error(url.split('/')[2] + ' ' + r.status); return binaire ? Buffer.from(await r.arrayBuffer()) : (/bdm\.insee\.fr/.test(url) ? inseeNoter(await r.text()) : r.text()); };
 const moisPlus = (k, n) => { const [y, m] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
 
 // ---- or des banques centrales (FMI, données IRFCL : volume d'or en onces) ----

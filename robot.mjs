@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core';
 import { cle, chiffre, dechiffre } from './chiffre.mjs';
 import { vapidKeys, enregistrer, alertes } from './alertes.mjs';
 import { relevePieces, releveSitesUtilisateur, verifierLivraison, releveFraisComparateur, verifierOffres, cleSite, ebayActif, ebayTester, ebayMarche, ebayAppels, ebayQuotaRestant, ebayQuotaAtteint } from './pieces.mjs';
-import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees } from './donnees-plus.mjs';
+import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees, appliquerRemplacements } from './donnees-plus.mjs';
 
 const t0 = Date.now();
 const say = m => console.log(`[${Math.round((Date.now()-t0)/1000)} s] ${m}`);
@@ -234,6 +234,9 @@ try{
     const lit = k => page.evaluate(k => { try{ return JSON.parse(localStorage.getItem(k) || 'null'); }catch(e){ return null; } }, k);
     const ecrit = (k, v) => page.evaluate(([k, v]) => localStorage.setItem(k, v), [k, JSON.stringify(v)]);
     const O = (await lit('mt_or_plus')) || {}; let neuf = false;
+    // 22/12 : séries BCE / INSEE remplacées automatiquement (13c) : appliquées aux lectures du robot ; à chaque nouveau remplacement, relecture immédiate
+    { const M = (await lit('mt_fred_repl_autres')) || {}, n = appliquerRemplacements(M), sig = Object.values(M).map(r => r.code + '>' + r.to).sort().join('|');
+      if((O.remplSig || '') !== sig){ O.remplSig = sig; neuf = true; [O.eu, O.def, O.nv && O.nv.eu1a, O.nv && O.nv.insee].forEach(x => { if(x) x.at = 0; }); } if(n) say(`séries remplacées automatiquement (BCE, INSEE) : ${n}`); }
     if(!O.bc || Date.now() - O.bc.at > 20*3600000){ try{ O.bc = await releveOrBanques(); neuf = true; }catch(e){ say('or des banques centrales : ' + e.message); } }
     if(!O.etf || Date.now() - O.etf.at > 20*3600000){ try{ O.etf = await releveOrEtf(); neuf = true; }catch(e){ say('or des ETF : ' + e.message); } }
     if(!O.eu || Date.now() - O.eu.at > 20*3600000){ try{ const n = await releveEurope(); if(!n.ipc && O.eu && O.eu.ipc) n.ipc = O.eu.ipc; /* 28/11 : on garde l'ancien indice si l'INSEE ne répond pas */ if(n.errIpc) say('Europe : ' + n.errIpc); O.eu = n; neuf = true; }catch(e){ say('Europe (INSEE, BCE) : ' + e.message); } }
@@ -339,7 +342,7 @@ try{
     // 16/10 : pages dont la présentation a changé (mises de côté, source de secours utilisée)
     try{ o.fmt = Object.entries(JSON.parse(localStorage.getItem('mt_format_ko')||'{}')).filter(([, e]) => e && e.n >= 3).map(([k]) => k.split('?')[0].slice(0, 70)); }catch(e){}
     // 17/10 : séries encore anormalement anciennes après les essais de réparation (source d'origine, remplaçante FRED, relais de marché)
-    try{ o.retard = typeof getStaleDataList==='function' ? getStaleDataList().map(x => (x.label || x.key).slice(0, 60)) : null; const A = (JSON.parse(localStorage.getItem('mt_or_plus') || '{}') || {}).arret || {}; if(o.retard) Object.keys(A).filter(k => A[k]).forEach(k => o.retard.push('INSEE : série ' + k + ' arrêtée par l\'INSEE')); }catch(e){}
+    try{ o.retard = typeof getStaleDataList==='function' ? getStaleDataList().map(x => (x.label || x.key).slice(0, 60)) : null; const A = (JSON.parse(localStorage.getItem('mt_or_plus') || '{}') || {}).arret || {}; const RP = Object.values(typeof srcReplMap === 'function' ? srcReplMap() : {}); o.rempl = RP.map(r => (r.nom || r.de || r.code) + ' : ' + (r.titre || r.to)).concat(Object.entries(typeof fredReplMap === 'function' ? fredReplMap() : {}).filter(([, r]) => r && r.auto).map(([id, r]) => 'Fed ' + id + ' : ' + r.to)); if(o.retard) Object.keys(A).filter(k => A[k] && !RP.some(r => r.code === k)).forEach(k => o.retard.push('INSEE : série ' + k + ' arrêtée par l\'INSEE')); }catch(e){}
     // 09/10 (n°13) : contrôles de cohérence en désaccord
     try{ o.xc = (window.__xcheck || []).filter(x => x && x.ok === false).map(x => x.name.replace(/\s*\(\d{2}\/\d{2}\/\d{4}\)/, '')); }catch(e){}
     // 09/10 (n°10) : bulletin du matin (5 lignes)
@@ -453,8 +456,9 @@ try{
   // 24/10 : + veille active : fiches FRED relues (toutes les 3 h par série) ; une série retirée ou plus mise à jour par la Fed
   // est recherchée tout de suite, sans attendre le seuil de retard
   etape = {}; const dVeille = Date.now();
-  try{ const R = await page.evaluate(async () => { let n = 0, v = null; try{ v = await fredVeille(); }catch(e){} try{ getStaleDataList(); for(const p of Object.values(window.__fredReplBusy || {})){ try{ if(await Promise.race([p, new Promise(r => setTimeout(r, 60000))])) n++; }catch(e){} } }catch(e){} return { n, lus: v ? v.lus : 0, sus: v ? v.suspectes : [], rat: window.__fredRattrapageBilan || null }; });
+  try{ const R = await page.evaluate(async () => { let n = 0, v = null; try{ v = await fredVeille(); }catch(e){} try{ getStaleDataList(); for(const p of Object.values(window.__fredReplBusy || {})){ try{ if(await Promise.race([p, new Promise(r => setTimeout(r, 60000))])) n++; }catch(e){} } }catch(e){} return { n, lus: v ? v.lus : 0, sus: v ? v.suspectes : [], rat: window.__fredRattrapageBilan || null, src: window.__srcVeilleBilan || null }; });
     if(R.sus.length) say(`veille FRED : ${R.lus} fiche(s) relue(s), série(s) retirée(s) ou plus mise(s) à jour par la Fed : ${R.sus.join(', ')}`);
+    if(R.src && (R.src.lues || R.src.ko.length)) say(`veille BCE / INSEE / Bundesbank : ${R.src.lues} série(s) relue(s)${R.src.arretees.length ? `, arrêtée(s) : ${R.src.arretees.join(', ')}` : ''}${R.src.trouvees.length ? `, remplacée(s) : ${R.src.trouvees.join(', ')}` : ''}${R.src.ko.length ? `, sans réponse : ${R.src.ko.join(', ')}` : ''}`);
     if(R.rat && (R.rat.relues.length || R.rat.restent.length)) say(`séries de la Fed plus vieilles que la dernière publication : ${R.rat.relues.length} remise(s) à jour (${R.rat.relues.join(', ')})${R.rat.restent.length ? `, encore en attente : ${R.rat.restent.join(', ')}` : ''}`);
     if(R.n) say(`${R.n} série(s) retirée(s) remplacée(s) automatiquement`); }catch(e){}
   say(`veille de la Fed et courbes préparées en ${Math.round((Date.now() - dVeille)/1000)} s, ${etapeBilan()}`);
