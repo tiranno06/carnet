@@ -176,6 +176,8 @@ export async function releveNouveaux(prev){
   await essai('elec', async p => elecReleve(p), o.elec && o.elec.plein ? 5 : 0.33); // tant que l'historique n'est pas rattrapé : à chaque passage
   // 11/11 (soir) : ventes à découvert (FINRA, chaque séance ; historique rattrapé sur 1 an) et plus grandes fortunes (Forbes, en direct)
   await essai('short', async p => shortReleve(p), o.short && o.short.plein ? 6 : 0.33);
+  // 22/12 : enchères à 10 ans du Trésor américain (service officiel TreasuryDirect ; l'autre fichier officiel est arrêté depuis octobre)
+  await essai('ench', async p => enchReleve(p), 3);
   await essai('fortunes', async p => fortunesReleve(p), 2);
   await essai('lic', async p => licReleve(p), o.lic && o.lic.plein ? 12 : 0.33);
   // 17/11 : onglet 🏭, nouvelles mesures : niveau du Rhin, prix de l'électricité, vols en Europe, torchères des sites pétroliers
@@ -185,6 +187,11 @@ export async function releveNouveaux(prev){
   await essai('feux', async p => feuxReleve(p), 12);
   return { o, err };
 }
+export function enchLire(J, p){ const H = {}; ((p && p.L) || []).forEach(x => { H[x.d] = x; }); let n = 0;
+  for(const x of J || []){ const d = String(x.competitiveAuctionCloseDate || x.auctionDate || '').slice(0, 10), b = +x.bidToCoverRatio, y = +x.highYield;
+    if(x.originalSecurityTerm !== '10-Year' || x.type !== 'Note' || !/^\d{4}-\d\d-\d\d$/.test(d) || !(b > 0.5 && b < 10) || !(y > -2 && y < 25)) continue; H[d] = { d, b, y }; n++; }
+  if(!n) throw new Error('Trésor : aucune enchère à 10 ans lue'); return { L: Object.keys(H).sort().map(k => H[k]) }; }
+async function enchReleve(p){ return enchLire(JSON.parse(await lire('https://www.treasurydirect.gov/TA_WS/securities/auctioned?format=json&type=Note&days=120')), p); }
 const jourParis = t => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
 async function liqReleve(p){
   const prev = p || {}, j = { ...(prev.j || {}) }, inc = new Set(prev.inc || []), der0 = prev.der || 0, maint = Date.now();

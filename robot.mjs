@@ -452,8 +452,9 @@ try{
   // 24/10 : + veille active : fiches FRED relues (toutes les 3 h par série) ; une série retirée ou plus mise à jour par la Fed
   // est recherchée tout de suite, sans attendre le seuil de retard
   etape = {}; const dVeille = Date.now();
-  try{ const R = await page.evaluate(async () => { let n = 0, v = null; try{ v = await fredVeille(); }catch(e){} try{ getStaleDataList(); for(const p of Object.values(window.__fredReplBusy || {})){ try{ if(await Promise.race([p, new Promise(r => setTimeout(r, 60000))])) n++; }catch(e){} } }catch(e){} return { n, lus: v ? v.lus : 0, sus: v ? v.suspectes : [] }; });
+  try{ const R = await page.evaluate(async () => { let n = 0, v = null; try{ v = await fredVeille(); }catch(e){} try{ getStaleDataList(); for(const p of Object.values(window.__fredReplBusy || {})){ try{ if(await Promise.race([p, new Promise(r => setTimeout(r, 60000))])) n++; }catch(e){} } }catch(e){} return { n, lus: v ? v.lus : 0, sus: v ? v.suspectes : [], rat: window.__fredRattrapageBilan || null }; });
     if(R.sus.length) say(`veille FRED : ${R.lus} fiche(s) relue(s), série(s) retirée(s) ou plus mise(s) à jour par la Fed : ${R.sus.join(', ')}`);
+    if(R.rat && (R.rat.relues.length || R.rat.restent.length)) say(`séries de la Fed plus vieilles que la dernière publication : ${R.rat.relues.length} remise(s) à jour (${R.rat.relues.join(', ')})${R.rat.restent.length ? `, encore en attente : ${R.rat.restent.join(', ')}` : ''}`);
     if(R.n) say(`${R.n} série(s) retirée(s) remplacée(s) automatiquement`); }catch(e){}
   say(`veille de la Fed et courbes préparées en ${Math.round((Date.now() - dVeille)/1000)} s, ${etapeBilan()}`);
   await releves; // 24/10 : relevés lancés en parallèle plus haut (pièces, or, dirigeants, données en plus)
