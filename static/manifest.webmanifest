@@ -74,5 +74,15 @@
         }
       ]
     }
-  ]
+  ],
+  "share_target": {
+    "action": "./partage",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "titre",
+      "text": "texte",
+      "url": "lien"
+    }
+  }
 }

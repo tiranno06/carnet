@@ -5,7 +5,8 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, readd
 import http from 'node:http';
 import { chromium } from 'playwright-core';
 import { cle, chiffre, dechiffre } from './chiffre.mjs';
-import { vapidKeys, enregistrer, alertes } from './alertes.mjs';
+import { vapidKeys, enregistrer, alertes, parisNow } from './alertes.mjs';
+import { preuvesDuJour } from './preuve.mjs';
 import { relevePieces, releveSitesUtilisateur, verifierLivraison, releveFraisComparateur, verifierOffres, cleSite, ebayActif, ebayTester, ebayMarche, ebayAppels, ebayQuotaRestant, ebayQuotaAtteint } from './pieces.mjs';
 import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees, appliquerRemplacements, releveLivrets, releveNotesFrance, releveElections, releveBanques, releveOfficiels } from './donnees-plus.mjs';
 
@@ -16,7 +17,7 @@ if(!existsSync('app.enc')){ say("aucune application publiée pour l'instant : ri
 if(!MDP){ say('secret MOT_DE_PASSE pas encore configuré : rien à faire'); process.exit(0); }
 
 // mêmes familles de données que la page reprend (jamais de clé, jamais de donnée personnelle)
-const KEEP_LS = /^mt_(sites_muets|sv_hist|history|learned_dates|etf_flows_hist|data_freshness|snapshot_temps|onchain_|halving_|yfull_|full_|resultcache_|france_result_cache|domcache_|sigmax_|guide_hyst|last_revision|oi_hist|fred_repl|autorepair|av_quota|bls_quota|tiingo_quota|dailyquota_|quota_usage_|fmp_blocked_until|jina_exhausted_until|key_issues|paid_service_health|format_ko|wl_deep|immo_stats|pieces_prix|pieces_baisse|pieces_hist|pieces_ebay|or_plus|inities|wl_inities|wl_projournal|wl_bpa|scan|secours)/;
+const KEEP_LS = /^mt_(sites_muets|sv_hist|history|learned_dates|etf_flows_hist|data_freshness|snapshot_temps|onchain_|halving_|yfull_|full_|resultcache_|france_result_cache|domcache_|sigmax_|guide_hyst|last_revision|oi_hist|fred_repl|autorepair|av_quota|bls_quota|tiingo_quota|dailyquota_|quota_usage_|fmp_blocked_until|jina_exhausted_until|key_issues|paid_service_health|format_ko|wl_deep|immo_stats|pieces_prix|pieces_baisse|pieces_hist|pieces_ebay|or_plus|inities|wl_inities|wl_projournal|wl_bpa|scan|secours|hasard)/;
 // 16/10 : les compteurs de quotas des services gratuits sont gardés d'un passage à l'autre (le robot passe bien plus souvent)
 
 const key = await cle(MDP, JSON.parse(readFileSync('sel.json', 'utf8')));
@@ -419,6 +420,8 @@ try{
   // 24/10 : scanner de marchés et rotation (une fois par jour, une soixantaine de marchés publics, rien de personnel)
   if(Date.now() - t0 < 200000) try{ const r = await page.evaluate(async () => { try{ return await Promise.race([scanLancer(), new Promise(ok => setTimeout(() => ok({ err: 'trop long, repris au prochain passage' }), 180000))]); }catch(e){ return { err: e.message }; } }); if(r && !r.deja) say(`scanner de marchés : ${r.err ? r.err : `${r.ok} marchés lus, ${r.ko} manquants`}`); }catch(e){}
   enregistrer(H, jour);
+  // 22/12 : 🔏 empreinte des prévisions du jour inscrite dans Bitcoin (OpenTimestamps) ; un raté est retenté au passage suivant
+  try{ const r = await preuvesDuJour(H, parisNow().date); say(`preuve de date : ${r.scelle ? 'prévisions du jour scellées, ' : ''}${r.confirmees} confirmée(s) ce passage, ${r.attente} en attente sur ${r.total}`); }catch(e){ say('preuve de date : reportée (' + String(e.message).slice(0, 60) + ')'); }
   await releves.catch(() => {}); jour.duree = { tot: Math.round((Date.now() - t0)/1000), act: dureeAct, pv: dureePv - dureeAct }; // 24/10 : relevés finis, la durée compte tout le passage
   const al = alertes(H, jour, subs);
   say(`relevé du jour enregistré (${Object.keys(H.days).length} jours) ; alertes : ${Object.entries(al.counts).map(([k, n]) => k + ' ' + n).join(', ')}`);

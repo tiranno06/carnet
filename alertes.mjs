@@ -30,7 +30,7 @@ function zoneWithMargin(t, prevZ){
   return Math.abs(t - limit) >= 3 ? z : prevZ;
 }
 const parisDate = t => new Date(t).toLocaleString('sv-SE', { timeZone:'Europe/Paris' }).slice(0, 10);
-function parisNow(){ const s = new Date().toLocaleString('sv-SE', { timeZone:'Europe/Paris' }); return { date: s.slice(0, 10), hour: +s.slice(11, 13), day: new Date(s.replace(' ', 'T')).getDay() }; }
+export function parisNow(){ const s = new Date().toLocaleString('sv-SE', { timeZone:'Europe/Paris' }); return { date: s.slice(0, 10), hour: +s.slice(11, 13), day: new Date(s.replace(' ', 'T')).getDay() }; }
 
 // st = { t:{traditional,…}, pv:{ id:{ label, b, u, sb, su, nb, nu, baseB, baseU, relB, relU, phase, dd } }, fails:[noms], mv:{value,cost}|null }
 export function enregistrer(H, st){

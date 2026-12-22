@@ -3,9 +3,18 @@
 const C = 'carnet-v4';
 const SHELL = ['./', './index.html', './sel.json', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C && k !== 'carnet-partage').map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
+  // 22/12 : « Partager vers le Carnet » : le texte partagé reste sur l'appareil (rien n'est envoyé au site), l'appli le lit à l'ouverture
+  if(e.request.method === 'POST' && u.origin === location.origin && u.pathname.endsWith('/partage')){
+    e.respondWith((async () => {
+      try{ const f = await e.request.formData(), s = k => String(f.get(k) || '').slice(0, 2000); const c = await caches.open('carnet-partage');
+        await c.put('partage', new Response(JSON.stringify({ titre: s('titre'), texte: s('texte'), lien: s('lien') }), { headers: { 'content-type': 'application/json' } })); }catch(_){}
+      return Response.redirect(new URL('./?vue=partage', self.registration.scope).href, 303);
+    })());
+    return;
+  }
   if(e.request.method !== 'GET') return;
   // polices et bibliothèque de graphiques : gardées sur l'appareil (elles ne changent jamais à adresse égale)
   if(/^(fonts\.googleapis\.com|fonts\.gstatic\.com|cdnjs\.cloudflare\.com)$/.test(u.hostname)){
