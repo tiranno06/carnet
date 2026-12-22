@@ -2,7 +2,7 @@
 // - or des banques centrales : stocks déclarés au FMI, pays par pays, chaque mois (achats nets en tonnes) ;
 // - or des ETF : stock d'or du plus grand fonds (SPDR GLD), chaque jour depuis 2004 ;
 // - achats et ventes des dirigeants d'entreprises américaines (déclarations officielles, via openinsider.com).
-import { inflateRawSync } from 'node:zlib';
+import { inflateRawSync, inflateSync } from 'node:zlib';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36';
 const OZ_T = 32150.7466; // onces dans une tonne
 // 22/12 : séries INSEE marquées « Série arrêtée » par l'INSEE lui-même (titre officiel), notées à chaque lecture : { code: vrai / faux }
@@ -77,8 +77,7 @@ export async function releveBanques(prev, auj = new Date()){ const an = auj.getU
   const o = { at: Date.now(), spx: { ...p.spx }, or: { ...p.or }, vu: { ...p.vu } }; for(const [k, S, lim] of [['spx', [a, b], [2000, 40000]], ['or', [c, d, e], [1000, 30000]]]){ const av = (p[k] || {})[an], N = bqFusion(S, av, lim); if(Object.keys(N).length >= 2){ o[k][an] = { ...av, ...N }; o.vu[k] = Date.now(); } }
   if(!Object.keys(o.vu).length) throw new Error('aucun chiffre confirmé par deux sites'); return o; }
 // Note de la dette de la France : S&P lue sur deux sites (Trading Economics et countryeconomy.com), gardée seulement s'ils disent la même chose ;
-// Moody's lue sur countryeconomy.com. Fitch (et secours) : tableau de Wikipédia, seulement si la ligne
-// cite le communiqué publié par Fitch, et si elle est identique à plus de 3 jours d'intervalle (écarte une erreur ou une plaisanterie vite corrigée).
+// Moody's lue sur countryeconomy.com. Ces sites ne servent plus que de secours.
 const PERSP = { negative: 'négative', stable: 'stable', positive: 'positive' };
 const texteNet = t => String(t).replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 export function noteCountryeconomy(html, agence){ // tableau de l'agence : lignes « date, note (perspective) » ; une ligne sans note = seule la perspective a changé
@@ -87,14 +86,56 @@ export function noteCountryeconomy(html, agence){ // tableau de l'agence : ligne
   if(!L.length) return null; const p = (L[0][1].match(/\((\w+)\)/) || [])[1], n = L.map(c => (c[1].match(/^[A-D][A-Za-z]{0,2}[1-3+-]?(?=\s|$)/) || [])[0]).find(Boolean); return n && PERSP[(p || '').toLowerCase()] ? { note: n, persp: PERSP[p.toLowerCase()], d: L[0][0] } : null; }
 export function noteTradingeconomics(html){ const m = texteNet(String(html).replace(/<(script|style)[\s\S]*?<\/\1>/g, ' ')).match(/Agency Rating Outlook Date S&P ([A-D]{1,3}[+-]?) (Negative|Stable|Positive) ([A-Z][a-z]{2} \d{2} \d{4})/);
   return m ? { note: m[1], persp: PERSP[m[2].toLowerCase()], d: new Date(m[3] + ' UTC').toISOString().slice(0, 10) } : null; }
-export function noteWikipedia(w){ const s = (String(w).split(/\n==\s*Fitch\s*==\n/)[1] || '').split(/\n==[^=]/)[0], i = s.indexOf('{{flag|France}}'); if(i < 0) return null; const r = s.slice(i).split(/\n\|-/)[0];
-  const n = (r.match(/\|(AAA|AA[+-]?|A[+-]?|BBB[+-]?|BB[+-]?|B[+-]?|C{1,3}[+-]?|R?D)\|/) || [])[1], p = (r.match(/\b(Negative|Stable|Positive)\b/) || [])[1], d = (r.match(/\|\|\s*(\d{1,2} [A-Z][a-z]+ 20\d\d)/) || [])[1]; if(!n || !p || !d || !/fitchratings\.com\//.test(r)) return null;
-  const t = Date.parse(d + ' UTC'); return t > 0 && t < Date.now() + 86400000 ? { note: n, persp: PERSP[p.toLowerCase()], d: new Date(t).toISOString().slice(0, 10) } : null; }
-export function noteAttente(att, f, maintenant){ if(!f) return { att: att || null, ok: null }; const meme = att && ['note', 'persp', 'd'].every(k => att[k] === f[k]), vu = meme ? att.vu : maintenant; return { att: { ...f, vu }, ok: meme && maintenant - vu > 3*86400000 ? f : null }; }
-export async function releveNotesFrance(prev){ const o = { at: Date.now(), n: {} }, wk = 'https://en.wikipedia.org/wiki/List_of_countries_by_credit_rating?action=raw', [ce, te, wi] = await Promise.all(['https://countryeconomy.com/ratings/france', 'https://tradingeconomics.com/france/rating', wk].map(u => lire(u).catch(() => '')));
-  const F = noteAttente(prev && prev.att, noteWikipedia(wi), Date.now()); o.att = F.att; if(F.ok) o.n.Fitch = { ...F.ok, src: 'Wikipédia (communiqué de Fitch cité)' };
-  const a = noteCountryeconomy(ce, 'S&P'), b = noteTradingeconomics(te), m = noteCountryeconomy(ce, "Moody's"); if(a && b && a.note === b.note && a.persp === b.persp && Math.abs(Date.parse(a.d) - Date.parse(b.d)) < 5*86400000) o.n['S&P'] = { ...a, src: 'deux sites concordants' };
-  if(m) o.n["Moody's"] = { ...m, src: 'countryeconomy.com' }; if(!Object.keys(o.n).length && !o.att) throw new Error('aucune note lisible'); return o; }
+// 22/12 (3e recherche : sources officielles) : registre public de l'Union européenne (ESMA, European Rating Platform) : les agences ont l'obligation
+// d'y déclarer chaque note, perspective et date ; mis à jour chaque jour. Lignes de l'État français, long terme, monnaie locale et étrangère d'accord.
+export function esmaLire(docs){ const o = {}; for(const [ag, re] of [["Moody's", /^moody/i], ['S&P', /^standard|^s&p/i], ['Fitch', /^fitch/i]]){
+    const L = (docs || []).filter(x => re.test(x.craName || '') && /^Legal entity/i.test(x.ratedObjectValue || '') && x.timeHorizonType === 'L' && /^\d{4}-\d\d-\d\d$/.test(x.racValidityDatetimeStr || '')); if(!L.length) continue;
+    const d = L.map(x => x.racValidityDatetimeStr).sort().pop(), R = L.filter(x => x.racValidityDatetimeStr === d), N = new Set(R.map(x => x.ratingValueLabel)), P = new Set(R.map(x => (String(x.ratingStatusLabel || '').match(/^(?:Placed|Maintained) under (negative|stable|positive) outlook$/i) || [])[1]).filter(Boolean).map(x => x.toLowerCase()));
+    const n = [...N][0]; if(N.size !== 1 || P.size !== 1 || !/^[A-D][A-Za-z]{0,2}[1-3+-]?$/.test(n || '')) continue; o[ag] = { note: n, persp: PERSP[[...P][0]], d, src: 'registre officiel européen (ESMA)' }; } return o; }
+const ESMA = 'https://registers.esma.europa.eu/solr/esma_registers_radar/select?' + new URLSearchParams({ q: 'entity_type:radar AND countryCode:FR AND ratingTypeSubtype:"sovereign and public finance / state rating" AND -insIsinCode:[* TO *]', rows: '300', fl: 'craName,ratedObjectValue,timeHorizonType,ratingValueLabel,ratingStatusLabel,racValidityDatetimeStr', wt: 'json' });
+export async function releveNotesFrance(){ const o = { at: Date.now(), n: {}, esma: 0 }; let E = {}; try{ E = esmaLire(JSON.parse(await lire(ESMA)).response.docs); }catch(e){} o.esma = Object.keys(E).length;
+  if(o.esma < 3){ // secours : deux sites d'accord pour S&P, countryeconomy.com pour Moody's
+    const [ce, te] = await Promise.all(['https://countryeconomy.com/ratings/france', 'https://tradingeconomics.com/france/rating'].map(u => lire(u).catch(() => '')));
+    const a = noteCountryeconomy(ce, 'S&P'), b = noteTradingeconomics(te), m = noteCountryeconomy(ce, "Moody's"); if(a && b && a.note === b.note && a.persp === b.persp && Math.abs(Date.parse(a.d) - Date.parse(b.d)) < 5*86400000) o.n['S&P'] = { ...a, src: 'deux sites concordants' };
+    if(m) o.n["Moody's"] = { ...m, src: 'countryeconomy.com' }; }
+  Object.assign(o.n, E); if(!Object.keys(o.n).length) throw new Error('aucune note lisible'); return o; }
+
+// ---- 22/12 (demande du propriétaire : d'autres sources officielles et gouvernementales) : chiffres publiés tels quels ----
+// Eurostat (Union européenne) : une seule série par demande → [[période, valeur]]
+export function eurostatLire(j){ const t = j && j.dimension && j.dimension.time && j.dimension.time.category.index; if(!t || !Array.isArray(j.size) || j.size.slice(0, -1).some(x => x !== 1)) throw new Error('Eurostat : série inattendue');
+  return Object.entries(t).sort((a, b) => a[1] - b[1]).map(([p, i]) => [p.replace(/^(\d{4})-Q(\d)$/, '$1-T$2'), j.value[i]]).filter(x => typeof x[1] === 'number'); }
+export function csvLignes(t){ const L = String(t).trim().split(/\r?\n/), H = L[0].split(','); return L.slice(1).map(l => { const c = l.split(','), o = {}; H.forEach((h, i) => { o[h] = c[i]; }); return o; }); }
+// Livingston Survey (Fed de Philadelphie, depuis 1946) : médiane des prévisions du S&P 500, feuille SPIF ; valeur fin d'année de base (BY) = chiffre réel, sert au bilan
+export function livingstonLire(buf){ const F = zipFichiers(buf), ss = [...(F['xl/sharedStrings.xml'] || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => m[1].replace(/<[^>]+>/g, ''));
+  for(const [nom, x] of Object.entries(F)){ if(!nom.includes('worksheets')) continue; let C = null; const R = [];
+    for(const [, ligne] of x.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)){ const c = {}; for(const m of ligne.matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){ const v = ((m[3] || '').match(/<v>([^<]*)<\/v>/) || [])[1]; if(v != null) c[m[1]] = /t="s"/.test(m[2]) ? ss[+v] : v; }
+      if(!C){ if(Object.values(c).includes('SPIF_12M')) C = Object.fromEntries(Object.entries(c).map(([k, v]) => [v, k])); else break; continue; }
+      const j = +c[C.Date], n = k => { const v = parseFloat(c[C[k]]); return isFinite(v) && v > 0 ? v : null; }; if(!(j > 20000 && j < 80000)) continue; R.push({ m: new Date(Date.UTC(1899, 11, 30) + j*86400000).toISOString().slice(0, 7), fin: n('SPIF_ZM'), m6: n('SPIF_6M'), m12: n('SPIF_12M'), an2: n('SPIF_2Y'), base: n('SPIF_BY') }); }
+    if(C && R.length > 20) return livingstonBilan(R); }
+  throw new Error('enquête Livingston : feuille du S&P 500 introuvable'); }
+export function livingstonBilan(R){ const der = R[R.length - 1], an = +der.m.slice(0, 4), dec = der.m.endsWith('-12'), reel = {}; for(const r of R) if(r.base) reel[+r.m.slice(0, 4) - 1] = r.base;
+  // enquête de décembre : fin d'année, juin et décembre suivants, puis fin de l'année d'après ; enquête de juin : juin, décembre, juin suivant, fin de l'année suivante
+  const p = (dec ? [[`${an}-12`, der.fin], [`${an + 1}-06`, der.m6], [`${an + 1}-12`, der.m12], [`${an + 2}-12`, der.an2]] : [[`${an}-06`, der.fin], [`${an}-12`, der.m6], [`${an + 1}-06`, der.m12]]).filter(x => x[1]);
+  const T = R.filter(r => r.m.endsWith('-12') && r.m12 && reel[+r.m.slice(0, 4) + 1]).map(r => (r.m12/reel[+r.m.slice(0, 4) + 1] - 1)*100);
+  return { m: der.m, p, bilan: T.length >= 10 ? { n: T.length, ecart: Math.round(T.reduce((a, x) => a + Math.abs(x), 0)/T.length*10)/10, bas: T.filter(x => x < 0).length } : null }; }
+// Banque mondiale : tableau officiel des prévisions de matières premières (PDF, avril et octobre) : prix moyens de l'année
+export function pdfTexte(buf){ const T = []; let i = 0; while((i = buf.indexOf('stream', i)) >= 0){ if(buf.subarray(i - 3, i).toString() === 'end'){ i += 6; continue; } let s = i + 6; if(buf[s] === 13) s++; if(buf[s] === 10) s++; const e = buf.indexOf('endstream', s); if(e < 0) break;
+    try{ const t = inflateSync(buf.subarray(s, e), { finishFlush: 2 }).toString('latin1'); if(/T[jJ]/.test(t)) T.push(t); }catch(x){} i = e + 9; }
+  return T.map(t => [...t.matchAll(/\[((?:\\.|[^\]\\])*)\]\s*TJ|\(((?:\\.|[^)\\])*)\)\s*Tj|(T\*|Td|TD|Tm)/g)].map(m => m[3] ? '\n' : m[1] != null ? [...m[1].matchAll(/\(((?:\\.|[^)\\])*)\)|(-?[\d.]+)/g)].map(y => y[1] ?? (+y[2] < -200 ? ' ' : '')).join('') : m[2]).join('').replace(/\s*\n+\s*/g, '|')).join('|'); }
+export function banqueMondialeLire(t){ const e = String(t).match(/Commodity\|Unit\|((?:20\d\df?\|)+)/), o = {}; if(!e) throw new Error('Banque mondiale : tableau introuvable'); const A = e[1].split('|').filter(Boolean), n = A.findIndex((x, i) => i && +x.slice(0, 4) <= +A[i - 1].slice(0, 4)), ans = A.slice(0, n < 0 ? A.length : n);
+  for(const [k, re, a, b] of [['or', /\|\s*Gold\|\$\/toz\|([\d.,|]+)/, 500, 30000], ['argent', /\|\s*Silver\|\$\/toz\|([\d.,|]+)/, 5, 1000], ['platine', /\|\s*Platinum\|\$\/toz\|([\d.,|]+)/, 200, 20000], ['petrole', /\|Crude oil, Brent\|(?:\s*\d\|)?\$\/bbl\|([\d.,|]+)/, 10, 500]]){
+    const m = String(t).match(re); if(!m) continue; const v = m[1].split('|').slice(0, ans.length).map(x => +x.replace(/,/g, '')); if(v.length !== ans.length || v.some(x => !(x >= a && x <= b))) continue; o[k] = Object.fromEntries(ans.map((y, i) => [y, v[i]])); }
+  if(!o.or) throw new Error('Banque mondiale : ligne de l\'or introuvable'); return o; }
+export async function releveOfficiels(prev){ const o = { ...(prev || {}) }, err = [], jours = 86400000; const essai = async (k, f, d) => { if(o[k] && Date.now() - o[k].at < d*jours) return; try{ o[k] = { ...(await f()), at: Date.now() }; }catch(e){ err.push(k + ' ' + String(e.message).slice(0, 40)); } };
+  const ES = 'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/', es = async q => { const L = eurostatLire(JSON.parse(await lire(ES + q + '&lastTimePeriod=14'))); if(!L.length) throw new Error('vide'); return { L }; };
+  const bri = p => async () => { const L = csvLignes(await lire(`https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CREDIT_GAP/1.0/Q.${p}.P.A.C?lastNObservations=6&format=csv`)).map(x => [x.TIME_PERIOD.replace('-Q', '-T'), Math.round(+x.OBS_VALUE*10)/10]).filter(x => isFinite(x[1])); if(!L.length) throw new Error('vide'); return { L }; };
+  await Promise.all([essai('inflation', () => es('prc_hicp_minr?geo=FR&coicop18=TOTAL&unit=RCH_A'), 0.8), essai('inflationEuro', () => es('prc_hicp_minr?geo=EA&coicop18=TOTAL&unit=RCH_A'), 0.8), essai('chomage', () => es('une_rt_m?geo=FR&s_adj=SA&age=TOTAL&sex=T&unit=PC_ACT'), 0.8),
+    essai('confiance', () => es('ei_bsco_m?geo=FR&indic=BS-CSMCI&s_adj=SA&unit=BAL'), 0.8), essai('logements', () => es('prc_hpi_q?geo=FR&purchase=TOTAL&unit=RCH_A'), 0.8), essai('dette', () => es('gov_10q_ggdebt?geo=FR&unit=PC_GDP&sector=S13&na_item=GD'), 0.8), essai('taux10', () => es('irt_lt_mcby_m?geo=FR&int_rt=MCBY'), 0.8),
+    essai('creditFR', bri('FR'), 3), essai('creditUS', bri('US'), 3),
+    essai('stress', async () => { const L = csvLignes(await lire('https://www.financialresearch.gov/financial-stress-index/data/fsi.csv')).map(x => [x.Date, +x['OFR FSI']]).filter(x => /^\d{4}-\d\d-\d\d$/.test(x[0]) && isFinite(x[1])); if(L.length < 5000) throw new Error('court'); const v = L[L.length - 1][1]; return { L: L.slice(-1), an: L.filter(x => x[0] <= (+L[L.length - 1][0].slice(0, 4) - 1) + L[L.length - 1][0].slice(4)).pop(), rang: Math.round(L.filter(x => x[1] < v).length/L.length*100), depuis: L[0][0].slice(0, 4) }; }, 0.8),
+    essai('livingston', async () => livingstonLire(await lire('https://www.philadelphiafed.org/-/media/FRBP/Assets/Surveys-And-Data/livingston-survey/historical-data/medians.xlsx', true)), 3),
+    essai('mondiale', async () => { const h = await lire('https://www.worldbank.org/en/research/commodity-markets'), m = h.match(/https:\/\/thedocs\.worldbank\.org\/[^"'\s]*CMO-([A-Za-z]+)-(\d{4})-Forecasts\.pdf/i); if(!m) throw new Error('lien absent'); const i = MOIS_EN[m[1].slice(0, 3)]; return { p: banqueMondialeLire(pdfTexte(await lire(m[0], true))), m: `${m[2]}-${String(i || 0).padStart(2, '0')}` }; }, 3)]);
+  if(!Object.keys(o).some(k => o[k] && o[k].at)) throw new Error(err.join(', ')); return { ...o, at: Date.now(), err }; }
 
 // ---- or des banques centrales (FMI, données IRFCL : volume d'or en onces) ----
 export async function releveOrBanques(){
