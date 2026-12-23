@@ -5,8 +5,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, readd
 import http from 'node:http';
 import { chromium } from 'playwright-core';
 import { cle, chiffre, dechiffre } from './chiffre.mjs';
-import { vapidKeys, enregistrer, alertes, parisNow } from './alertes.mjs';
-import { preuvesDuJour } from './preuve.mjs';
+import { vapidKeys, enregistrer, alertes } from './alertes.mjs';
 import { relevePieces, releveSitesUtilisateur, verifierLivraison, releveFraisComparateur, verifierOffres, cleSite, ebayActif, ebayTester, ebayMarche, ebayAppels, ebayQuotaRestant, ebayQuotaAtteint } from './pieces.mjs';
 import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees, appliquerRemplacements, releveLivrets, releveNotesFrance, releveElections, releveBanques, releveOfficiels } from './donnees-plus.mjs';
 
@@ -420,8 +419,6 @@ try{
   // 24/10 : scanner de marchés et rotation (une fois par jour, une soixantaine de marchés publics, rien de personnel)
   if(Date.now() - t0 < 200000) try{ const r = await page.evaluate(async () => { try{ return await Promise.race([scanLancer(), new Promise(ok => setTimeout(() => ok({ err: 'trop long, repris au prochain passage' }), 180000))]); }catch(e){ return { err: e.message }; } }); if(r && !r.deja) say(`scanner de marchés : ${r.err ? r.err : `${r.ok} marchés lus, ${r.ko} manquants`}`); }catch(e){}
   enregistrer(H, jour);
-  // 22/12 : 🔏 empreinte des prévisions du jour inscrite dans Bitcoin (OpenTimestamps) ; un raté est retenté au passage suivant
-  try{ const r = await preuvesDuJour(H, parisNow().date); say(`preuve de date : ${r.scelle ? 'prévisions du jour scellées, ' : ''}${r.confirmees} confirmée(s) ce passage, ${r.attente} en attente sur ${r.total}`); }catch(e){ say('preuve de date : reportée (' + String(e.message).slice(0, 60) + ')'); }
   await releves.catch(() => {}); jour.duree = { tot: Math.round((Date.now() - t0)/1000), act: dureeAct, pv: dureePv - dureeAct }; // 24/10 : relevés finis, la durée compte tout le passage
   const al = alertes(H, jour, subs);
   say(`relevé du jour enregistré (${Object.keys(H.days).length} jours) ; alertes : ${Object.entries(al.counts).map(([k, n]) => k + ' ' + n).join(', ')}`);
