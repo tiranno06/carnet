@@ -1056,3 +1056,26 @@ export async function releveVotes(prev){ const P = prev || {}, B = 'https://data
   // texte à article unique : le vote sur l'article et celui sur l'ensemble disent la même chose, un seul est gardé
   const nu = t => t.replace(/’/g, "'").replace(/^l'(ensemble|article unique) /i, ''), ens = new Set(out.filter(s => /^l.ensemble/i.test(s.t)).map(s => nu(s.t))), S2 = out.filter(s => !/^l.article unique/i.test(s.t) || !ens.has(nu(s.t)));
   return { V: 1, leg, ts, ta, dernier, D, G: Gk.map(k => [k, ...G[k]]), S: S2, ecart }; }
+
+// ---- cimetière des cryptos (CoinPaprika, API ouverte) : 23/12 ----
+const cimCle = id => { let a = 5381, b = 52711; for(let i = 0; i < id.length; i++){ const c = id.charCodeAt(i); a = Math.imul(a, 33) ^ c; b = Math.imul(b, 33) ^ (c + 7*i); } return ((a >>> 0)*524288 + ((b >>> 0) & 524287)).toString(36).padStart(10, '0'); };
+// cryptos dont le prix suit autre chose (dollar, euro, or, copie d'une autre crypto) : pas de sens de mesurer leur chute, et leur « record » est souvent une erreur de la source
+const cimSuiveuse = x => { const p = x.quotes.USD.price; return Math.abs(p - 1) < 0.03 || /wrapped|staked|staking|bridged|gold|usd|eur\b|euro|dollar|restaked/i.test(x.name + ' ' + x.symbol); };
+export function cimetiereBilan(L, T, prev, jour){ const P = prev || {}, viv = L.filter(c => c.is_active), mortes = L.filter(c => !c.is_active), n = {}; L.forEach(c => { const k = c.symbol.toUpperCase(), z = n[k] = n[k] || [k, 0, 0]; z[1]++; if(!c.is_active) z[2]++; });
+  const chute = (T || []).filter(x => x.rank > 0 && x.rank <= 1000 && x.quotes.USD.percent_from_price_ath != null && !cimSuiveuse(x)), pire = N => { const z = chute.filter(x => x.rank <= N); return [z.length, z.filter(x => x.quotes.USD.percent_from_price_ath <= -90).length]; };
+  // disparues depuis le dernier passage : vivantes la veille, plus suivies aujourd'hui
+  const avant = new Set((P.cles || '').match(/.{10}/g) || []), parties = avant.size ? mortes.filter(c => avant.has(cimCle(c.id))) : [];
+  const h = { ...(P.h || {}), [jour]: [L.length, mortes.length] }; return { total: L.length, mortes: mortes.length, noms: Object.values(n).sort((a, b) => b[1] - a[1]).slice(0, 12), chute: { 100: pire(100), 1000: pire(1000) }, parties: parties.map(c => [c.id, c.name, c.symbol]), cles: viv.map(c => cimCle(c.id)).join(''), h: Object.fromEntries(Object.entries(h).sort().slice(-400)) }; }
+export async function releveCimetiere(prev){ const P = prev || {}, B = 'https://api.coinpaprika.com/v1/', ko = [], jour = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }), L = JSON.parse(await lire(B + 'coins')); if(!Array.isArray(L) || L.length < 20000 || L.length < (P.total || 0)*0.8) throw new Error('liste incomplète');
+  let T = null; try{ T = JSON.parse(await lire(B + 'tickers')); if(T.length < 1000) T = null; }catch(e){ /* repris de la veille */ } if(!T) ko.push('chutes');
+  const o = cimetiereBilan(L, T, P, jour); if(!T && P.chute) o.chute = P.chute;
+  // la source limite le rythme : quatre fiches à la fois au plus, un second essai, et 30 s au plus pour le tirage au hasard (il se complète le lendemain)
+  const pause = ms => new Promise(z => setTimeout(z, ms)), js = async u => { try{ return JSON.parse(await lire(B + u)); }catch(e){ await pause(2500); return JSON.parse(await lire(B + u)); } }, fiche = id => js('coins/' + id);
+  const suite = async (Q, f, fin = Infinity) => { const q = [...Q]; await Promise.all([1, 2, 3, 4].map(async () => { for(let x; Date.now() < fin && (x = q.shift());) try{ await f(x); await pause(120); }catch(e){ /* une fiche manquante n'arrête pas le reste */ } })); };
+  const zomb = { ...(P.zomb || {}) }; await suite(['luna-terra', 'ftt-ftx-token', 'cel-celsius', 'sfm-safemoon', 'bcc-bitconnect'], async id => { const f = await fiche(id); let x = null; if(f.is_active) x = (await js('tickers/' + id)).quotes.USD; zomb[id] = { v: f.is_active ? 1 : 0, fin: f.is_active ? '' : (f.last_data_at || '').slice(0, 10), ...(x ? { p: x.price, ath: x.ath_price, ch: x.percent_from_price_ath } : {}) }; });
+  const D = [...(P.dern || [])]; await suite(o.parties.slice(0, 40), async ([id, nom, s]) => { const f = await fiche(id); if(f.is_active || D.some(x => x[0] === id)) return; D.push([id, nom.slice(0, 60), s.slice(0, 14), (f.first_data_at || '').slice(0, 10), jour]); });
+  // durée de vie : un tirage au hasard qui grandit chaque jour (1 500 fiches au plus) ; la demi-durée n'est donnée qu'à partir de 200 fiches datées
+  const vies = { ...(P.vies || {}) }, morts = L.filter(c => !c.is_active), Q = []; for(let k = 0; k < 2000 && Q.length < (Object.keys(vies).length < 300 ? 320 : 60) && Object.keys(vies).length + Q.length < 1500; k++){ const c = morts[Math.floor(Math.random()*morts.length)]; if(vies[c.id] == null && !Q.includes(c.id)) Q.push(c.id); }
+  await suite(Q, async id => { const f = await fiche(id); vies[id] = f.first_data_at && f.last_data_at ? Math.max(0, Math.round((Date.parse(f.last_data_at) - Date.parse(f.first_data_at))/86400000)) : -1; }, Date.now() + 30000);
+  const V = Object.values(vies).filter(x => x >= 0).sort((a, b) => a - b), tr = V.length >= 200 ? { n: V.length, med: V[Math.floor(V.length/2)], an: V.filter(x => x < 365).length } : P.tr || null;
+  const { parties, ...r } = o; return { ...r, nParties: parties.length, dern: D.slice(-80), vies, tr, zomb, ko }; }
