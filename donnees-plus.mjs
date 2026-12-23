@@ -24,8 +24,8 @@ const lire = async (url, binaire) => {
   if(!R) return lireBrut(url, binaire);
   const N = await lireBrut(url.replace(code, R.to)); let A = ''; try{ A = await lireBrut(url); }catch(e){ /* ancienne série supprimée : la remplaçante seule */ } return prolongerSerie(A, N, R.a); };
 // 22/12 : sources officielles ouvertes aux programmes : le robot se présente comme un programme, pas comme un navigateur
-const UA_FRANC = 'Mozilla/5.0 (compatible; tableau-personnel/1.0)', OUVERTS = /^https:\/\/(api\.imf\.org|ir\.eia\.gov|raw\.githubusercontent\.com|ec\.europa\.eu\/eurostat|stats\.bis\.org|www\.financialresearch\.gov|www\.philadelphiafed\.org|(www|thedocs)\.worldbank\.org|webstat\.banque-france\.fr|registers\.esma\.europa\.eu|ticdata\.treasury\.gov|www\.perthmint\.com)\//;
-const lireBrut = async (url, binaire) => { const r = await fetch(url, { headers: { 'user-agent': OUVERTS.test(url) ? UA_FRANC : UA }, redirect: 'follow', signal: AbortSignal.timeout(90000) }); if(!r.ok) throw new Error(url.split('/')[2] + ' ' + r.status); return binaire ? Buffer.from(await r.arrayBuffer()) : (/bdm\.insee\.fr/.test(url) ? inseeNoter(await r.text()) : r.text()); };
+const UA_FRANC = 'Mozilla/5.0 (compatible; tableau-personnel/1.0)', OUVERTS = /^https:\/\/(api\.imf\.org|sdmx\.oecd\.org|ir\.eia\.gov|raw\.githubusercontent\.com|ec\.europa\.eu\/eurostat|stats\.bis\.org|www\.financialresearch\.gov|www\.philadelphiafed\.org|(www|thedocs)\.worldbank\.org|webstat\.banque-france\.fr|registers\.esma\.europa\.eu|ticdata\.treasury\.gov|www\.perthmint\.com)\//;
+const lireBrut = async (url, binaire) => { const r = await fetch(url, { headers: { 'user-agent': OUVERTS.test(url) ? UA_FRANC : UA, ...(/sdmx\.oecd\.org/.test(url) ? { 'accept-language': 'fr' } : {}) }, redirect: 'follow', signal: AbortSignal.timeout(90000) }); if(!r.ok) throw new Error(url.split('/')[2] + ' ' + r.status); return binaire ? Buffer.from(await r.arrayBuffer()) : (/bdm\.insee\.fr/.test(url) ? inseeNoter(await r.text()) : r.text()); };
 const moisPlus = (k, n) => { const [y, m] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
 
 // ---- 22/12 (demande du propriétaire : tout doit marcher sans Claude) : livrets d'épargne et note de la France, relevés par le robot ----
@@ -195,6 +195,34 @@ export async function releveOfficiels(prev){ const o = { ...(prev || {}) }, err 
     essai('livingston', async () => livingstonLire(await lire('https://www.philadelphiafed.org/-/media/FRBP/Assets/Surveys-And-Data/livingston-survey/historical-data/medians.xlsx', true)), 3),
     essai('mondiale', async () => { const h = await lire('https://www.worldbank.org/en/research/commodity-markets'), m = h.match(/https:\/\/thedocs\.worldbank\.org\/[^"'\s]*CMO-([A-Za-z]+)-(\d{4})-Forecasts\.pdf/i); if(!m) throw new Error('lien absent'); const i = MOIS_EN[m[1].slice(0, 3)]; return { p: banqueMondialeLire(pdfTexte(await lire(m[0], true))), m: `${m[2]}-${String(i || 0).padStart(2, '0')}` }; }, 3)]);
   if(!Object.keys(o).some(k => o[k] && o[k].at)) throw new Error(err.join(', ')); return { ...o, v: 5, at: Date.now(), err }; }
+
+// ---- 23/12 (demande du propriétaire) : chiffres révisés : première annonce comparée au chiffre d'aujourd'hui, pour les mêmes mois ----
+// États-Unis : archives officielles de la Fed (chaque version publiée d'une série, avec ses dates) ; France et zone euro : éditions mensuelles
+// officielles de l'OCDE. c : 'dif' = écart avec le mois d'avant, 'pct' = variation en %, 'niv' = chiffre publié tel quel ; d = décimales.
+export const REV_US = { emplois: ['PAYEMS', 'dif', 0], croissance: ['A191RL1Q225SBEA', 'niv', 1], ventes: ['RSAFS', 'pct', 1], industrie: ['INDPRO', 'pct', 1], offres: ['JTSJOL', 'niv', 0], logements: ['HOUST', 'niv', 0] };
+const REV_EU = { croissance: ['Q', 'B1GQ_Q', '_T', 'pct', 1], chomage: ['M', 'UNEMP', '_T', 'niv', 1], industrie: ['M', 'PRVM', 'BTE', 'pct', 1], ventes: ['M', 'TOVM', 'G47', 'pct', 1] };
+const revArr = (v, d) => { const k = 10**d, r = Math.round(v*k)/k; return r === 0 ? 0 : r; };
+// E : { version: { période: valeur } }, versions classées dans le temps. Une période déjà là dans la version la plus ancienne n'est pas gardée (sa
+// première annonce est inconnue), ni celle qui n'existe que dans la dernière (pas encore pu être corrigée).
+export function revisionsCalcul(E, c, d, nb){ const vs = Object.keys(E).sort(), fin = vs[vs.length - 1]; if(vs.length < 2) return [];
+  const P = [...new Set(vs.flatMap(v => Object.keys(E[v])))].sort(), val = (v, p) => { const x = E[v][p], q = P[P.indexOf(p) - 1], y = q && E[v][q]; return x == null ? null : c === 'niv' ? x : y == null || (c === 'pct' && !y) ? null : c === 'dif' ? x - y : (x/y - 1)*100; };
+  return P.map(p => { const f = vs.find(v => E[v][p] != null); if(!f || f === vs[0] || f === fin) return null; const a = val(f, p), b = val(fin, p); return a == null || b == null || !isFinite(a) || !isFinite(b) ? null : { p, a: revArr(a, d), b: revArr(b, d) }; }).filter(Boolean).slice(-nb); }
+// observations de la Fed (une ligne par version : valeur, du, au) → une photo complète de la série à chaque date de publication
+export function revisionsFed(j){ const O = (j.observations || []).filter(o => o.value !== '.' && isFinite(+o.value)), E = {}; [...new Set(O.map(o => o.realtime_start))].forEach(v => { E[v] = {}; O.forEach(o => { if(o.realtime_start <= v && v <= o.realtime_end) E[v][o.date] = +o.value; }); }); return E; }
+export function revisionsOcde(csv, zone, s){ const E = {}; csvLignes(csv).forEach(x => { if(x.REF_AREA === zone && x.FREQ === s[0] && x.MEASURE === s[1] && x.ACTIVITY === s[2] && x.OBS_VALUE !== '' && isFinite(+x.OBS_VALUE)) (E[x.EDITION] = E[x.EDITION] || {})[x.TIME_PERIOD] = +x.OBS_VALUE; }); return E; }
+const revPeriode = (p, trim) => trim ? p.slice(0, 4) + '-T' + (/Q/.test(p) ? p.slice(-1) : Math.floor((+p.slice(5, 7) - 1)/3) + 1) : p.slice(0, 7);
+// la clé de la Fed ne sert qu'ici, envoyée à la Fed seulement ; les erreurs ne contiennent jamais l'adresse (journal public)
+export async function releveRevisions(prev, cleFed){ const o = { us: { ...((prev || {}).us || {}) }, france: { ...((prev || {}).france || {}) }, euro: { ...((prev || {}).euro || {}) } }, err = [], jour = n => new Date(Date.now() - n*86400000).toISOString().slice(0, 10); let bons = 0;
+  if(/^[a-z0-9]{32}$/i.test(cleFed || '')) for(const [k, [id, c, d]] of Object.entries(REV_US)){ try{ const a = new URL('https://api.stlouisfed.org/fred/series/observations');
+      Object.entries({ series_id: id, file_type: 'json', api_key: cleFed, realtime_start: jour(420), realtime_end: '9999-12-31', observation_start: jour(560) }).forEach(([x, y]) => a.searchParams.set(x, y));
+      const r = await fetch(a, { headers: { 'user-agent': UA_FRANC }, signal: AbortSignal.timeout(30000) }).catch(() => { throw new Error('pas de réponse'); }); if(!r.ok) throw new Error('code ' + r.status);
+      const L = revisionsCalcul(revisionsFed(await r.json()), c, d, k === 'croissance' ? 4 : 6).map(x => ({ ...x, p: revPeriode(x.p, k === 'croissance') })); if(!L.length) throw new Error('vide'); o.us[k] = L; bons++; }catch(e){ err.push(k + ' ' + String(e.message).slice(0, 30)); } }
+  else err.push('clé de la Fed absente');
+  try{ const m = new Date().toISOString().slice(0, 7), ed = Array.from({ length: 14 }, (_, i) => moisPlus(m, -i).replace('-', '')).join('+');
+    const t = await lire(`https://sdmx.oecd.org/public/rest/data/OECD.SDD.STES,DSD_STES_REVISIONS@DF_STES_REVISIONS,4.0/FRA+EA20..${[...new Set(Object.values(REV_EU).map(s => s[1]))].join('+')}...${ed}?startPeriod=${moisPlus(m, -18)}&dimensionAtObservation=AllDimensions&format=csvfile`);
+    for(const [z, code] of [['france', 'FRA'], ['euro', 'EA20']]) for(const [k, s] of Object.entries(REV_EU)){ const L = revisionsCalcul(revisionsOcde(t, code, s), s[3], s[4], s[0] === 'Q' ? 4 : 6).map(x => ({ ...x, p: revPeriode(x.p, s[0] === 'Q') })); if(L.length){ o[z][k] = L; bons++; } else err.push(`${z} ${k} vide`); } }
+  catch(e){ err.push('OCDE ' + String(e.message).slice(0, 40)); }
+  if(!bons) throw new Error(err.join(', ')); return { ...o, v: 1, at: Date.now(), err }; }
 
 // ---- or des banques centrales (FMI, données IRFCL : volume d'or en onces) ----
 export async function releveOrBanques(){
