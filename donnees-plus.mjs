@@ -956,3 +956,35 @@ export function shillerLire(rows){ const m = {}, n = x => (typeof x === 'number'
     const P = n(r[1]); if(!(P > 0)) continue; const q = (x, d) => x == null ? null : Math.round(x * 10**d) / 10**d; m[`${y}-${String(mo).padStart(2, '0')}`] = [q(P, 2), q(n(r[2]), 3), q(n(r[3]), 3), q(n(r[4]), 3), q(n(r[12]), 2)]; }
   const k = Object.keys(m).sort(); if(k.length < 1500) throw new Error('fichier de Shiller incomplet (' + k.length + ' mois)');
   return { at: Date.now(), dernier: k[k.length - 1], m }; }
+
+// ---- 23/12 (demande du propriétaire) : intelligence artificielle, révolution ou bulle ? ----
+// Comptes publiés par les entreprises (12 derniers mois et exercices, lus chez Yahoo : la SEC refuse les robots), part du matériel et des logiciels
+// informatiques dans l'économie américaine (ministère du Commerce, par la Fed), chantiers de centres de données (Census), électricité des centres
+// de données en Irlande (CSO, seul pays qui la mesure), Nasdaq mois par mois depuis Netscape (août 1995) et depuis ChatGPT (novembre 2022).
+export const IA_GEANTS = { MSFT: 'Microsoft', GOOGL: 'Alphabet (Google)', AMZN: 'Amazon', META: 'Meta (Facebook)', ORCL: 'Oracle' };
+export function iaComptes(j){ const R = {}; for(const x of ((j || {}).timeseries || {}).result || []){ const k = ((x.meta || {}).type || [])[0]; R[k] = {}; (x[k] || []).forEach(v => { if(v && v.reportedValue && isFinite(v.reportedValue.raw)) R[k][v.asOfDate] = v.reportedValue.raw/1e9; }); }
+  const a1 = n => Math.round(n*10)/10, paire = (inv, cash) => Object.keys(inv || {}).filter(d => (cash || {})[d] != null).sort().map(d => [d, a1(Math.abs(inv[d])), a1(cash[d])]), T = paire(R.trailingCapitalExpenditure, R.trailingOperatingCashFlow), g = Object.entries(R.trailingNetIncome || {}).sort().pop();
+  return { m12: T[T.length - 1] || null, ans: Object.fromEntries(paire(R.annualCapitalExpenditure, R.annualOperatingCashFlow).map(([d, i, c]) => [d.slice(0, 4), [i, c]])), gain: g ? [g[0], a1(g[1])] : null }; }
+export function iaPart(inv, pib){ const o = {}; Object.keys(inv).filter(d => pib[d] > 0).sort().forEach(d => { o[`${d.slice(0, 4)}-T${(+d.slice(5, 7) - 1)/3 + 1}`] = Math.round(inv[d]/pib[d]*10000)/100; }); return o; }
+export function iaChantiers(buf){ const F = zipFichiers(buf), ss = [...(F['xl/sharedStrings.xml'] || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => m[1].replace(/<[^>]+>/g, '')), x = F['xl/worksheets/sheet1.xml'] || '', o = {}; let col = '';
+  for(const [, l] of x.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)){ const c = {}; for(const [, k, at, v] of l.matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){ const n = (String(v || '').match(/<v>([^<]*)<\/v>/) || [])[1]; if(n != null) c[k] = /t="s"/.test(at) ? ss[+n] : n; }
+    if(!col){ const h = Object.entries(c).find(([, v]) => /^\s*Data center\s*$/i.test(v)); if(h) col = h[0]; continue; }
+    const m = /^([A-Z][a-z]{2})-(\d\d)[a-z]?\s*$/.exec(c.A || ''); if(m && MOIS_EN[m[1]] && +c[col] > 0) o[`20${m[2]}-${String(MOIS_EN[m[1]]).padStart(2, '0')}`] = +c[col]; }
+  return Object.fromEntries(Object.entries(o).sort()); } // millions de dollars, en rythme annuel
+export function iaIrlande(csv){ const T = {}; String(csv).split(/\r?\n/).slice(1).forEach(l => { const c = l.split('","').map(x => x.replace(/"/g, '')); if(/^\d{4}Q[1-4]$/.test(c[2] || '') && +c[7] > 0) (T[c[2]] = T[c[2]] || {})[c[4]] = +c[7]; }); const A = {};
+  Object.entries(T).forEach(([q, v]) => { if(v['10'] && v['20']){ const a = A[q.slice(0, 4)] = A[q.slice(0, 4)] || [0, 0, 0]; a[0]++; a[1] += v['10']; a[2] += v['10'] + v['20']; } });
+  return Object.fromEntries(Object.entries(A).filter(([, a]) => a[0] === 4).map(([y, a]) => [y, [a[1], Math.round(a[1]/a[2]*1000)/10]])); } // années complètes : [GWh, % du pays]
+export function iaNasdaq(j){ const r = j.chart.result[0], q = r.indicators.quote[0].close, M = {}; r.timestamp.forEach((t, i) => { if(q[i] > 0) M[new Date((t + 90000)*1000).toISOString().slice(0, 7)] = q[i]; });
+  const suite = deb => { const o = []; for(let k = deb; M[k] && o.length < 97; k = moisPlus(k, 1)) o.push(Math.round(M[k]/M[deb]*100)/100); return o; }; return { net: suite('1995-08'), ia: suite('2022-11') }; }
+export async function releveIa(prev, cleFed){ const P = prev || {}, o = { geants: P.geants, part: P.part, chantiers: P.chantiers, irl: P.irl, nasdaq: P.nasdaq, lu: { ...(P.lu || {}) } }, ko = [], fin = Math.floor(Date.now()/1000);
+  const essai = async (k, f) => { try{ o[k] = await f(); o.lu[k] = Date.now(); }catch(e){ ko.push(k + ' : ' + String(e.message).slice(0, 40)); } };
+  await Promise.all([
+    essai('geants', async () => { const G = {}; for(const s of [...Object.keys(IA_GEANTS), 'NVDA']){ const x = iaComptes(JSON.parse(await lire(`https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/${s}?type=trailingCapitalExpenditure,trailingOperatingCashFlow,trailingNetIncome,annualCapitalExpenditure,annualOperatingCashFlow&period1=1420070400&period2=${fin}`)));
+        if(!x.m12 || !(x.m12[1] > 0 && x.m12[2] > 0)) throw new Error(s + ' illisible'); G[s] = x; } return G; }),
+    essai('part', async () => { if(!/^[a-z0-9]{32}$/i.test(cleFed || '')) throw new Error('clé absente'); const S = await Promise.all(['A679RC1Q027SBEA', 'GDP'].map(async id => { const a = new URL('https://api.stlouisfed.org/fred/series/observations'); Object.entries({ series_id: id, file_type: 'json', api_key: cleFed, observation_start: '1990-01-01' }).forEach(([x, y]) => a.searchParams.set(x, y));
+        const r = await fetch(a, { headers: { 'user-agent': UA_FRANC }, signal: AbortSignal.timeout(30000) }).catch(() => { throw new Error('pas de réponse'); }); if(!r.ok) throw new Error('code ' + r.status); return Object.fromEntries((await r.json()).observations.filter(x => x.value !== '.').map(x => [x.date, +x.value])); }));
+      const p = iaPart(...S); if(Object.keys(p).length < 100) throw new Error('série courte'); return p; }),
+    essai('chantiers', async () => { const c = iaChantiers(await lire('https://www.census.gov/construction/c30/xlsx/privsatime.xlsx', true)); if(Object.keys(c).length < 60) throw new Error('fichier illisible'); return c; }),
+    essai('irl', async () => { const i = iaIrlande(await lire('https://ws.cso.ie/public/api.restful/PxStat.Data.Cube_API.ReadDataset/MEC02/CSV/1.0/en')); if(Object.keys(i).length < 8) throw new Error('fichier illisible'); return i; }),
+    essai('nasdaq', async () => { const n = iaNasdaq(JSON.parse(await lire(`https://query1.finance.yahoo.com/v8/finance/chart/%5EIXIC?period1=775000000&period2=${fin}&interval=1mo`))); if(n.net.length < 97 || n.ia.length < 49) throw new Error('historique court'); return n; })]);
+  if(ko.length === 5) throw new Error(ko.join(', ')); return { ...o, ko }; }
