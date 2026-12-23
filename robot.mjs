@@ -358,6 +358,7 @@ try{
     try{ if(typeof renderMyMetals==='function') renderMyMetals(); const h = JSON.parse(localStorage.getItem('mt_metals_value_history')||'[]'); const last = h[h.length-1]; if(last && last.date === (typeof parisDay==='function' ? parisDay() : new Date().toISOString().slice(0,10)) && last.value > 0) o.mv = { value: Math.round(last.value*100)/100, cost: last.cost!=null ? Math.round(last.cost*100)/100 : null }; }catch(e){}
     return o;
   });
+  try{ const r = await page.evaluate(() => ruptAmorcer()); say(`détecteur de rupture : ${r.total} série(s) surveillée(s)${r.n ? `, dont ${r.n} nouvelle(s)` : ''}`); }catch(e){} // 23/12 : toutes les séries déjà enregistrées sont suivies
   let jour = await relever();
   // 23/12 : dernier filet du détecteur de rupture : une valeur affichée multipliée par 10, 100, 1 000… → tout est relu à la source, puis relevé de nouveau ;
   // si elle ne change pas, elle n'entre pas dans l'historique et la notification « valeur à vérifier » part (au plus une relecture par semaine et par valeur)
