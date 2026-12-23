@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, readd
 import http from 'node:http';
 import { chromium } from 'playwright-core';
 import { cle, chiffre, dechiffre } from './chiffre.mjs';
-import { vapidKeys, enregistrer, alertes } from './alertes.mjs';
+import { vapidKeys, enregistrer, alertes, parisNow } from './alertes.mjs';
 import { relevePieces, releveSitesUtilisateur, verifierLivraison, releveFraisComparateur, verifierOffres, cleSite, ebayActif, ebayTester, ebayMarche, ebayAppels, ebayQuotaRestant, ebayQuotaAtteint } from './pieces.mjs';
 import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees, appliquerRemplacements, releveLivrets, releveNotesFrance, releveElections, releveBanques, releveOfficiels } from './donnees-plus.mjs';
 
@@ -16,7 +16,7 @@ if(!existsSync('app.enc')){ say("aucune application publiée pour l'instant : ri
 if(!MDP){ say('secret MOT_DE_PASSE pas encore configuré : rien à faire'); process.exit(0); }
 
 // mêmes familles de données que la page reprend (jamais de clé, jamais de donnée personnelle)
-const KEEP_LS = /^mt_(sites_muets|sv_hist|history|learned_dates|etf_flows_hist|data_freshness|snapshot_temps|onchain_|halving_|yfull_|full_|resultcache_|france_result_cache|domcache_|sigmax_|guide_hyst|last_revision|oi_hist|fred_repl|autorepair|av_quota|bls_quota|tiingo_quota|dailyquota_|quota_usage_|fmp_blocked_until|jina_exhausted_until|key_issues|paid_service_health|format_ko|wl_deep|immo_stats|pieces_prix|pieces_baisse|pieces_hist|pieces_ebay|or_plus|inities|wl_inities|wl_projournal|wl_bpa|scan|secours|hasard)/;
+const KEEP_LS = /^mt_(sites_muets|sv_hist|history|learned_dates|etf_flows_hist|data_freshness|snapshot_temps|onchain_|halving_|yfull_|full_|resultcache_|france_result_cache|domcache_|sigmax_|guide_hyst|last_revision|oi_hist|fred_repl|autorepair|av_quota|bls_quota|tiingo_quota|dailyquota_|quota_usage_|fmp_blocked_until|jina_exhausted_until|key_issues|paid_service_health|format_ko|wl_deep|immo_stats|pieces_prix|pieces_baisse|pieces_hist|pieces_ebay|or_plus|inities|wl_inities|wl_projournal|wl_bpa|scan|secours|hasard|ruptures)/;
 // 16/10 : les compteurs de quotas des services gratuits sont gardés d'un passage à l'autre (le robot passe bien plus souvent)
 
 const key = await cle(MDP, JSON.parse(readFileSync('sel.json', 'utf8')));
@@ -279,6 +279,8 @@ try{
     // 23/10 : nouvelles données (taux, INSEE, carburants, or de Shanghai et de Londres, crypto), chacune une fois par jour
     try{ const N = await releveNouveaux(O.nv); if(JSON.stringify(N.o) !== JSON.stringify(O.nv || {})){ O.nv = N.o; neuf = true; } if(N.err.length) say('nouvelles données : ' + N.err.join(' ; ')); }catch(e){ say('nouvelles données : relevé impossible'); }
     if(Object.keys(inseeArretees).length){ O.arret = { ...(O.arret || {}), ...inseeArretees }; delete O.arret['001656092']; neuf = true; const L = Object.keys(O.arret).filter(k => O.arret[k]); if(L.length) say('séries arrêtées par l\'INSEE : ' + L.join(', ')); }
+    // 23/12 : détecteur de rupture : chaque série relevée est comparée au relevé d'avant (unité, base, valeurs folles) et réparée avant d'être gardée
+    if(neuf) try{ const r = await page.evaluate(O => { let a = null; try{ a = JSON.parse(localStorage.getItem('mt_or_plus') || 'null'); }catch(e){} const n = ruptReleve('plus', a, O); return { O, n }; }, O); if(r.n){ Object.assign(O, r.O); say(`détecteur de rupture : ${r.n} série(s) des relevés réparée(s)`); } }catch(e){}
     if(neuf) await ecrit('mt_or_plus', O);
     // 11/11 : prix de l'immobilier dans la commune choisie (donnée personnelle : jamais nommée dans ce journal public)
     try{ const lieu = perso.mt_immo_lieu ? JSON.parse(perso.mt_immo_lieu) : null; if(lieu && lieu.code){ const avant = await lit('mt_immo_stats'), forcer = avant && +perso.mt_immo_forcer > (avant.at || 0); if(forcer) say('immobilier : relecture demandée depuis l\'appli'); const S = await releveImmo(lieu.code, avant && avant.code === lieu.code && !forcer ? avant : null); if(S !== avant){ await ecrit('mt_immo_stats', S); say('immobilier : ventes relues'); } } }catch(e){ say('immobilier : relevé impossible (' + String(e.message || '').replace(/\d{5}/g, '…').slice(0, 60) + ')'); }
@@ -328,7 +330,7 @@ try{
   let wl = null; // 17/10 : null = mesure impossible (les alertes de la liste ne sont alors pas remises à zéro)
   try{ wl = await page.evaluate(async () => { try{ return typeof wlComputeAll==='function' ? await wlComputeAll() : null; }catch(e){ return null; } }); }catch(e){}
   // relevé du jour : températures, probabilités, sources en panne, valeur de ton stock
-  const jour = await page.evaluate(() => {
+  const relever = () => page.evaluate(() => {
     const o = { t:{}, pv:{}, fails:[], mv:null };
     try{ o.sv = JSON.parse(localStorage.getItem('mt_sv_hist')||'{}'); }catch(e){}
     for(const k of ['traditional','crypto','metals','france','cross']){ try{ const v = svModel(k).temp; if(v!=null && isFinite(v)) o.t[k] = Math.round(v*10)/10; }catch(e){} }
@@ -356,6 +358,13 @@ try{
     try{ if(typeof renderMyMetals==='function') renderMyMetals(); const h = JSON.parse(localStorage.getItem('mt_metals_value_history')||'[]'); const last = h[h.length-1]; if(last && last.date === (typeof parisDay==='function' ? parisDay() : new Date().toISOString().slice(0,10)) && last.value > 0) o.mv = { value: Math.round(last.value*100)/100, cost: last.cost!=null ? Math.round(last.cost*100)/100 : null }; }catch(e){}
     return o;
   });
+  let jour = await relever();
+  // 23/12 : dernier filet du détecteur de rupture : une valeur affichée multipliée par 10, 100, 1 000… → tout est relu à la source, puis relevé de nouveau ;
+  // si elle ne change pas, elle n'entre pas dans l'historique et la notification « valeur à vérifier » part (au plus une relecture par semaine et par valeur)
+  try{ const dj = parisNow().date, V = H.rupt = H.rupt || {}, voir = J => page.evaluate(([D, R, d]) => ruptAffichees(D, R, d), [H.days || {}, J.raw || {}, dj]), cle = x => x.onglet + '|' + x.nom; let L = await voir(jour);
+    if(L.length){ const neufs = L.filter(x => !(Date.now() - (V[cle(x)] || 0) < 7*86400000));
+      if(neufs.length && Date.now() - t0 < 400000){ await page.evaluate(() => { refreshAll(true); }); await page.waitForTimeout(3000); await page.waitForFunction(() => !refreshing, null, { timeout: 150000, polling: 2000 }).catch(() => {}); await page.evaluate(() => { try{ renderSimpleViews(true); }catch(e){} }); const av = L.length; jour = await relever(); L = await voir(jour); neufs.forEach(x => { V[cle(x)] = Date.now(); }); say(`détecteur de rupture : ${av} valeur(s) affichée(s) suspecte(s) relue(s), ${av - L.length} réparée(s)`); }
+      L.forEach(x => { delete jour.raw[x.onglet][x.nom]; }); jour.rupt = L.map(x => x.nom); } }catch(e){ say('détecteur de rupture : ' + String(e.message).slice(0, 60)); }
   // 04/10 (n°10) : bulletin de notes de la Prévision (test honnête + vraies prévisions relevées par le robot)
   try{
     const pvDays = {}; Object.entries(H.days || {}).forEach(([d, x]) => { if(x && x.pv) pvDays[d] = { pv: x.pv }; });

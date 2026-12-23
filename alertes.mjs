@@ -30,7 +30,7 @@ function zoneWithMargin(t, prevZ){
   return Math.abs(t - limit) >= 3 ? z : prevZ;
 }
 const parisDate = t => new Date(t).toLocaleString('sv-SE', { timeZone:'Europe/Paris' }).slice(0, 10);
-function parisNow(){ const s = new Date().toLocaleString('sv-SE', { timeZone:'Europe/Paris' }); return { date: s.slice(0, 10), hour: +s.slice(11, 13), day: new Date(s.replace(' ', 'T')).getDay() }; }
+export function parisNow(){ const s = new Date().toLocaleString('sv-SE', { timeZone:'Europe/Paris' }); return { date: s.slice(0, 10), hour: +s.slice(11, 13), day: new Date(s.replace(' ', 'T')).getDay() }; }
 
 // st = { t:{traditional,…}, pv:{ id:{ label, b, u, sb, su, nb, nu, baseB, baseU, relB, relU, phase, dd } }, fails:[noms], mv:{value,cost}|null }
 export function enregistrer(H, st){
@@ -113,6 +113,7 @@ export function alertes(H, st, subs){
   if(H.matin && H.matin.date === now.date && A.matin !== now.date){ A.matin = now.date; msgs.matin.push(H.matin.lines.join('\n')); }
   // 3 quinquies (09/10, n°5). valeurs suspectes : variation du jour > 3 fois la plus grosse variation relevée (≥ 20 jours)
   A.susp = A.susp || {};
+  (st.rupt || []).forEach(n => { const id = 'rupt|' + n; if(!A.susp[id] || A.susp[id] < parisDate(Date.now() - 7*86400000)){ A.susp[id] = now.date; msgs.susp.push(n); } }); // 23/12 : détecteur de rupture, la relecture n'a rien changé
   try{ const days = Object.keys(H.days || {}).filter(d => d < now.date && H.days[d] && H.days[d].raw).sort();
     Object.entries(st.raw || {}).forEach(([k, R]) => Object.entries(R || {}).forEach(([n, x]) => {
       const s = days.map(d => H.days[d].raw[k] ? H.days[d].raw[k][n] : null).filter(v => v != null && isFinite(v)); if(s.length < 20) return;
