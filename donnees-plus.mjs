@@ -224,6 +224,54 @@ export async function releveRevisions(prev, cleFed){ const o = { us: { ...((prev
   catch(e){ err.push('OCDE ' + String(e.message).slice(0, 40)); }
   if(!bons) throw new Error(err.join(', ')); return { ...o, v: 1, at: Date.now(), err }; }
 
+// ---- 23/12 (demande du propriétaire) : faillites de banques américaines (FDIC, l'assureur officiel des dépôts : API ouverte aux programmes) ----
+// Les banques seulement aidées (Citigroup, Bank of America en 2008-2009) ne sont pas des faillites : mises à part. Montants en milliers de dollars.
+export function fdicLire(j, now = Date.now()){ const T = (j.data || []).map(x => x.data || x).filter(x => x.RESTYPE === 'FAILURE').map(x => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(x.FAILDATE || ''); return m && { d: `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`, nom: String(x.NAME || '').trim(), a: +x.QBFASSET > 0 ? +x.QBFASSET : null }; }).filter(Boolean).sort((a, b) => a.d < b.d ? -1 : 1);
+  if(T.length < 3000) throw new Error('liste trop courte'); const an = new Date(now).getUTCFullYear(), ans = {}; for(let y = 2007; y <= an; y++){ const X = T.filter(x => x.d.startsWith(String(y))); ans[y] = { n: X.length, a: X.reduce((s, x) => s + (x.a || 0), 0) }; }
+  const j30 = new Date(now - 30*86400000).toISOString().slice(0, 10), rec = T.filter(x => x.d >= j30), grosse = rec.filter(x => x.a >= 1e7);
+  // alerte : une banque d'au moins 10 milliards, ou 3 faillites en 30 jours (rare : 3 fois entre 2015 et 2026 ; en 2008-2012, presque tout le temps)
+  return { ans, L: T.slice(-8).reverse(), maj: String(((j.meta || {}).index || {}).createTimestamp || '').slice(0, 10) || null, alerte: grosse.length || rec.length >= 3 ? { grosse: grosse.length > 0, L: grosse.length ? grosse : rec } : null }; }
+export const releveFdic = async () => fdicLire(JSON.parse(await lire('https://api.fdic.gov/banks/failures?limit=10000&sort_by=FAILDATE&sort_order=DESC&fields=NAME,FAILDATE,QBFASSET,RESTYPE')));
+
+// ---- 23/12 (demande du propriétaire) : El Niño (agence météo américaine NOAA) et ce que les prix ont fait les autres fois (Banque mondiale) ----
+// RONI : mesure officielle de la NOAA (écart de température du Pacifique, moyenne de 3 mois, depuis 1950). Clé = mois du milieu.
+const SAISONS3 = ['DJF', 'JFM', 'FMA', 'MAM', 'AMJ', 'MJJ', 'JJA', 'JAS', 'ASO', 'SON', 'OND', 'NDJ'];
+export function roniLire(t){ const o = {}; for(const l of String(t).split('\n')){ const m = /^\s*([A-Z]{3})\s+(\d{4})\s+(-?[\d.]+)\s*$/.exec(l), i = m ? SAISONS3.indexOf(m[1]) : -1; if(i >= 0 && Math.abs(+m[3]) < 6) o[`${m[2]}-${String(i + 1).padStart(2, '0')}`] = +m[3]; } if(Object.keys(o).length < 800) throw new Error('RONI court'); return o; }
+// température de la semaine (région centrale « Niño 3.4 », 3e colonne)
+export function semaineNino(t){ const l = String(t).trim().split('\n').pop().trim().split(/\s+/), m = /^(\d\d)([A-Z]{3})(\d{4})$/.exec(l[0] || ''), i = m ? MOIS_ABR.indexOf(m[2]) : -1; if(i < 0 || l.length !== 5 || !(Math.abs(+l[3]) < 8)) throw new Error('semaine'); return { d: `${m[3]}-${String(i + 1).padStart(2, '0')}-${m[1]}`, v: +l[3] }; }
+const MOIS_ABR = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+// chances officielles par saison : 9 colonnes, de La Niña très forte à El Niño très fort
+export function chancesNino(h){ const t = (String(h).match(/<table[\s\S]*?<\/table>/g) || []).find(x => /Strength Probabilities data for/.test(x)), m = t && /data for (\w+) (\d{4})/.exec(t.replace(/<[^>]+>/g, ' ')); if(!m) throw new Error('chances absentes'); const an = +m[2], mois = MOIS_ABR.indexOf(m[1].slice(0, 3).toUpperCase()) + 1; const L = [];
+  for(const r of t.match(/<tr[\s\S]*?<\/tr>/g) || []){ const c = (r.match(/<t[dh][\s\S]*?<\/t[dh]>/g) || []).map(x => x.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').trim()), s = (/^([A-Z]{3})\b/.exec(c[0] || '') || [])[1], i = SAISONS3.indexOf(s), V = c.slice(-9).map(Number); if(i < 0 || V.length !== 9 || V.some(v => !(v >= 0 && v <= 100)) || Math.abs(V.reduce((a, b) => a + b, 0) - 100) > 4) continue;
+    const centre = L.length ? moisPlus(L[L.length - 1].m, 1) : `${an + (i + 1 < mois - 6 ? 1 : i + 1 > mois + 6 ? -1 : 0)}-${String(i + 1).padStart(2, '0')}`; if(+centre.slice(5) !== i + 1) throw new Error('saisons'); L.push({ m: centre, el: V[5] + V[6] + V[7] + V[8], fort: V[7] + V[8], tres: V[8], la: V[0] + V[1] + V[2] + V[3] }); }
+  if(L.length < 6 || !mois) throw new Error('chances illisibles'); return { emis: `${an}-${String(mois).padStart(2, '0')}`, L }; }
+export function avisNino(h){ const t = String(h).replace(/&ntilde;/gi, 'n').replace(/ñ/gi, 'n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' '), a = /Alert System Status:\s*(Final )?(El Nino|La Nina)?\s*\/?\s*(Advisory|Watch|Not Active)/i.exec(t), p = /scheduled for (\d{1,2}) ([A-Z][a-z]+) (\d{4})/.exec(t), i = p ? MOIS_ABR.indexOf(p[2].slice(0, 3).toUpperCase()) : -1; if(!a) throw new Error('avis');
+  return { quoi: a[2] ? (/^El/i.test(a[2]) ? 'el' : 'la') : null, etat: /watch/i.test(a[3]) ? 'possible' : /advisory/i.test(a[3]) ? (a[1] ? 'fini' : 'encours') : 'aucun', prochain: i >= 0 ? `${p[3]}-${String(i + 1).padStart(2, '0')}-${p[1].padStart(2, '0')}` : null }; }
+export const PRODUITS_NINO = { ble: 'Wheat, US HRW', mais: 'Maize', riz: 'Rice, Thai 5%', soja: 'Soybeans', sucre: 'Sugar, world', arabica: 'Coffee, Arabica', robusta: 'Coffee, Robusta', cacao: 'Cocoa', palme: 'Palm oil' };
+// fichier mensuel officiel de la Banque mondiale (« Pink Sheet », depuis 1960) → { produit: { 'AAAA-MM': prix } }
+export function prixMondiaux(buf){ const F = zipFichiers(buf), ss = [...(F['xl/sharedStrings.xml'] || '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => m[1].replace(/<[^>]+>/g, ''));
+  for(const [nom, x] of Object.entries(F)){ if(!nom.includes('worksheets')) continue; let C = null; const o = {};
+    for(const [, ligne] of x.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)){ const c = {}; for(const m of ligne.matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){ const v = ((m[3] || '').match(/<v>([^<]*)<\/v>/) || [])[1]; if(v != null) c[m[1]] = /t="s"/.test(m[2]) ? ss[+v] : v; }
+      if(!C){ const E = Object.entries(c).map(([k, v]) => [String(v).replace(/\*/g, '').trim(), k]), H = Object.fromEntries(E); if(H.Cocoa && H['Palm oil']){ C = H; Object.keys(PRODUITS_NINO).forEach(k => { if(C[PRODUITS_NINO[k]]) o[k] = {}; }); } continue; }
+      const d = /^(\d{4})M(\d\d)$/.exec(c.A || ''); if(d) Object.keys(o).forEach(k => { const v = parseFloat(c[C[PRODUITS_NINO[k]]]); if(v > 0) o[k][`${d[1]}-${d[2]}`] = v; }); }
+    if(C && Object.keys(o).length === 9 && Object.keys(o.ble).length > 700) return o; } throw new Error('prix mondiaux illisibles'); }
+// épisodes : la mesure atteint 1 °C (« modéré » ou plus pour la NOAA) ; un nouvel épisode ne compte qu'après un retour sous 0,5 °C
+export function episodesNino(R, seuil = 1){ const E = []; let on = false; Object.keys(R).sort().forEach(k => { if(!on && R[k] >= seuil){ E.push({ m: k, pic: R[k] }); on = true; } if(on){ const e = E[E.length - 1]; if(R[k] > e.pic) e.pic = R[k]; if(R[k] < 0.5) on = false; } }); return { E, encours: on }; }
+export const chanceBinom = (n, k, p) => { let s = 0; for(let i = k; i <= n; i++){ let c = 1; for(let j = 0; j < i; j++) c = c*(n - j)/(j + 1); s += c*p**i*(1 - p)**(n - i); } return s; };
+const mediane = a => { const s = a.slice().sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[n >> 1] : (s[n/2 - 1] + s[n/2])/2) : null; };
+// prix un an après, en partant du mois où la mesure a été PUBLIÉE (2 mois après le mois du milieu : rien ne regarde l'avenir).
+// « net » : écart gardé par le filtre anti-hasard (18 essais : 9 produits × 2 durées regardées le 23/12) et présent dans les deux moitiés du passé.
+export function ninoPrix(R, P){ const { E, encours } = episodesNino(R), o = {}, ESSAIS = 18; for(const k of Object.keys(P)){ const S = P[k], v = (m, n) => S[m] && S[moisPlus(m, n)] ? (S[moisPlus(m, n)]/S[m] - 1)*100 : null, X = E.map(e => v(moisPlus(e.m, 2), 12)).filter(x => x != null), T = Object.keys(S).map(m => v(m, 12)).filter(x => x != null); if(X.length < 8 || T.length < 300) continue;
+    const base = T.filter(x => x > 0).length/T.length, h = X.filter(x => x > 0).length, moitie = X.length >> 1, part = a => a.filter(x => x > 0).length/a.length, der = Object.keys(S).sort().pop(), dep = encours ? moisPlus(E[E.length - 1].m, 2) : null, p = chanceBinom(X.length, h, base);
+    o[k] = { n: X.length, h, base: Math.round(base*100), med: Math.round(mediane(X)), medBase: Math.round(mediane(T)), p: +p.toFixed(4), suit: part(X.slice(0, moitie)) > base + 0.1 && part(X.slice(moitie)) > base + 0.1, der, dep, cette: dep && der > dep && S[dep] ? Math.round((S[der]/S[dep] - 1)*1000)/10 : null }; o[k].net = o[k].suit && p*ESSAIS < 0.05; }
+  return o; }
+export async function releveNino(prev){ const N = 'https://www.cpc.ncep.noaa.gov/', o = { ...(prev || {}) }, err = []; const essai = async (nom, f) => { try{ await f(); }catch(e){ err.push(nom + ' ' + String(e.message).slice(0, 40)); } }; let R = null;
+  await Promise.all([essai('mesure', async () => { R = roniLire(await lire(N + 'data/indices/RONI.ascii.txt')); const { E, encours } = episodesNino(R), K = Object.keys(R).sort(), der = K[K.length - 1]; o.roni = { m: der, v: R[der], avant: R[K[K.length - 2]] }; o.ep = E.map(e => ({ ...e })); o.encours = encours; }),
+    essai('semaine', async () => { o.sem = semaineNino(await lire(N + 'data/indices/rel_wksst9120.txt')); }), essai('chances', async () => { o.ch = chancesNino(await lire(N + 'products/analysis_monitoring/enso/roni/strengths/index.php')); }),
+    essai('avis', async () => { o.avis = avisNino(await lire(N + 'products/analysis_monitoring/enso_advisory/ensodisc.shtml')); })]);
+  if(R && (!o.prix || Date.now() - (o.prixAt || 0) > 3*86400000)) await essai('prix', async () => { const h = await lire('https://www.worldbank.org/en/research/commodity-markets'), u = (h.match(/https:\/\/thedocs\.worldbank\.org\/[^"'\s]*CMO-Historical-Data-Monthly\.xlsx/) || [])[0]; if(!u) throw new Error('lien absent'); const P = ninoPrix(R, prixMondiaux(await lire(u, true))); if(Object.keys(P).length < 9) throw new Error('incomplet'); o.prix = P; o.prixAt = Date.now(); });
+  if(!o.roni) throw new Error(err.join(', ')); return { ...o, v: 1, at: Date.now(), err }; }
+
 // ---- or des banques centrales (FMI, données IRFCL : volume d'or en onces) ----
 export async function releveOrBanques(){
   const t = await lire('https://api.imf.org/external/sdmx/2.1/data/IMF.STA,IRFCL/.IRFCLDT1_IRFCL56V_FTO.S1XS1311.M?startPeriod=2005-01');

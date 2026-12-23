@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core';
 import { cle, chiffre, dechiffre } from './chiffre.mjs';
 import { vapidKeys, enregistrer, alertes, parisNow } from './alertes.mjs';
 import { relevePieces, releveSitesUtilisateur, verifierLivraison, releveFraisComparateur, verifierOffres, cleSite, ebayActif, ebayTester, ebayMarche, ebayAppels, ebayQuotaRestant, ebayQuotaAtteint } from './pieces.mjs';
-import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees, appliquerRemplacements, releveLivrets, releveNotesFrance, releveElections, releveBanques, releveOfficiels, releveRevisions } from './donnees-plus.mjs';
+import { releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees, appliquerRemplacements, releveLivrets, releveNotesFrance, releveElections, releveBanques, releveOfficiels, releveRevisions, releveFdic, releveNino } from './donnees-plus.mjs';
 
 const t0 = Date.now();
 const say = m => console.log(`[${Math.round((Date.now()-t0)/1000)} s] ${m}`);
@@ -266,6 +266,11 @@ try{
     // 23/12 : chiffres révisés (première annonce comparée au chiffre d'aujourd'hui), une fois par jour ; un relevé incomplet est refait 3 h plus tard
     if(!O.revisions || O.revisions.v !== 1 || Date.now() - (O.revisions.at || 0) > ((O.revisions.err || []).length ? 3 : 20)*3600000){ try{ O.revisions = await releveRevisions(O.revisions, String(await page.evaluate(() => localStorage.getItem('mt_fred_api_key') || '')).trim()); neuf = true; const R = O.revisions; say(`chiffres révisés relus : ${['us', 'france', 'euro'].map(z => z + ' ' + Object.keys(R[z]).length).join(', ')}${R.err.length ? ' ; ' + R.err.join(', ') : ''}`); }
       catch(e){ say('chiffres révisés : ' + String(e.message).slice(0, 120)); O.revisions = { ...(O.revisions || {}), v: 1, at: Date.now(), err: ['relevé impossible'] }; neuf = true; } }
+    // 23/12 : faillites de banques américaines (toutes les 6 h : alerte) et El Niño (une fois par jour, refait 3 h plus tard si incomplet)
+    if(!O.fdic || Date.now() - (O.fdic.at || 0) > 6*3600000){ try{ O.fdic = { ...(await releveFdic()), at: Date.now() }; neuf = true; const y = Object.keys(O.fdic.ans).pop(); say(`faillites de banques américaines relues : ${O.fdic.ans[y].n} en ${y}${O.fdic.alerte ? ', alerte' : ''}`); }
+      catch(e){ say('faillites de banques américaines : ' + String(e.message).slice(0, 70)); O.fdic = { ...(O.fdic || {}), at: Date.now() - 4*3600000, err: 'relevé impossible' }; neuf = true; } }
+    if(!O.nino || O.nino.v !== 1 || Date.now() - (O.nino.at || 0) > ((O.nino.err || []).length ? 3 : 20)*3600000){ try{ O.nino = await releveNino(O.nino); neuf = true; const N = O.nino; say(`El Niño relu : mesure ${N.roni.v} (${N.roni.m}), ${(N.ep || []).length} épisodes, prix ${Object.keys(N.prix || {}).length}${N.err.length ? ' ; ' + N.err.join(', ') : ''}`); }
+      catch(e){ say('El Niño : ' + String(e.message).slice(0, 120)); O.nino = { ...(O.nino || {}), v: 1, at: Date.now(), err: ['relevé impossible'] }; neuf = true; } }
     if(!O.fomc || Date.now() - (O.fomc.at || 0) > semaine){ try{ O.fomc = await releveFomc(); neuf = true; say(`calendrier de la Fed relu : ${(O.fomc.r || []).length} réunion(s)`); }catch(e){ say('calendrier de la Fed : ' + String(e.message).slice(0, 70)); O.fomc = { ...(O.fomc || {}), at: Date.now() - 6*86400000, err: String(e.message).slice(0, 80) }; neuf = true; } }
     if(!O.taxes || Date.now() - (O.taxes.at || 0) > semaine){ try{ const T = await releveTaxeMetaux(), a = O.taxes; O.taxes = { ...T, change: a && a.taxe != null && (a.taxe !== T.taxe || a.crds !== T.crds) ? { avant: [a.taxe, a.crds], at: Date.now() } : (a && a.change) || null }; neuf = true; say(`taxe sur les métaux relue : ${T.taxe} % + CRDS ${T.crds} %`); }
       catch(e){ say('taxe sur les métaux précieux : ' + String(e.message).slice(0, 70)); O.taxes = { ...(O.taxes || {}), at: Date.now() - 6*86400000, err: String(e.message).slice(0, 80) }; neuf = true; } }
@@ -415,6 +420,7 @@ try{
   try{ jour.baisses = await page.evaluate(() => { try{ return ebayBaisses(true); }catch(e){ return null; } }); if(jour.baisses && jour.baisses.length) say(`baisses de prix : ${jour.baisses.length} annonce(s)`); }catch(e){}
   try{ jour.ebayCle = await page.evaluate(() => { try{ const e = ebayDonnees().etat; return e ? { ko: !e.ok && e.msg !== 'clé absente', msg: e.msg } : null; }catch(x){ return null; } }); }catch(e){}
   // 24/11 : taux officiel de la taxe sur les métaux précieux changé (relu par le robot sur la page des douanes) : notification
+  try{ jour.fdic = await page.evaluate(() => { try{ const F = (JSON.parse(localStorage.getItem('mt_or_plus') || 'null') || {}).fdic; return F && F.ans ? { alerte: F.alerte || null } : null; }catch(e){ return null; } }); }catch(e){}
   try{ jour.taxes = await page.evaluate(() => { try{ const T = (JSON.parse(localStorage.getItem('mt_or_plus') || 'null') || {}).taxes; return T && T.change ? { taxe: T.taxe, crds: T.crds, avant: T.change.avant, at: T.change.at } : null; }catch(e){ return null; } }); }catch(e){}
   // 22/11 : cadres « creux du marché » de l'accueil (21k) : état envoyé aux alertes (notification quand un cadre s'allume)
   try{ jour.creux = await page.evaluate(async () => { try{ creuxCharger(); for(let i = 0; i < 60 && !(window.__creux && window.__creux.at); i++) await new Promise(r => setTimeout(r, 500));
