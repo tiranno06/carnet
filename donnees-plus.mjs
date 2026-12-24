@@ -1145,3 +1145,13 @@ export async function releveMoniteur(prev, cle){ const s = { ...((prev || {}).s 
     const r = await fetch(a, { headers: { 'user-agent': UA_FRANC }, signal: AbortSignal.timeout(30000) }).catch(() => { throw new Error('pas de réponse'); }); if(!r.ok) throw new Error('code ' + r.status);
     const x = moniteurLire((await r.json()).observations.map(o => [o.date, o.value]), k === 'banques', fin); if(Date.now() - Date.parse(x.d) > max*86400000) throw new Error('dates anciennes'); s[k] = x; }catch(e){ ko.push(k + ' ' + String(e.message).slice(0, 40)); } }));
   if(!Object.keys(s).length) throw new Error(ko.join(', ')); return { s, dep: '1990-01', ko }; }
+// ---- 25/12 : la fièvre des prix : inflation sur un an de chaque pays, publiée par l'OCDE (chiffres des instituts nationaux), depuis 1970 ----
+// Deux tables officielles : la nouvelle (COICOP 2018) passe devant, l'ancienne complète les pays qui n'y sont pas encore.
+export const FIEVRE = { FRA: 'fr', DEU: 'de', ITA: 'it', ESP: 'es', GBR: 'gb', USA: 'us', JPN: 'jp', CHE: 'ch', CAN: 'ca', CHN: 'cn', IND: 'in', BRA: 'br', TUR: 'tr' };
+export function fievreLire(csvs, fin){ const P = {}; csvs.forEach(csv => { const L = csv.trim().split(/\r?\n/).map(l => l.split(',')), T = L[0], a = T.indexOf('REF_AREA'), m = T.indexOf('TIME_PERIOD'), v = T.indexOf('OBS_VALUE'); if(a < 0 || m < 0 || v < 0) throw new Error('colonnes changées');
+    L.slice(1).forEach(c => { const k = FIEVRE[c[a]]; if(!k || !/^\d{4}-\d\d$/.test(c[m]) || c[v] === '' || !isFinite(+c[v])) return; (P[k] ||= {})[c[m]] = Math.round(+c[v]*10)/10 + 0; }); });
+  const M = []; for(let y = 1970, n = 1; ;){ const k = `${y}-${String(n).padStart(2, '0')}`; if(k > fin) break; M.push(k); if(++n > 12){ n = 1; y++; } }
+  const s = {}; Object.entries(P).forEach(([k, o]) => { const D = Object.keys(o).sort().pop(); if(Object.keys(o).length < 400) return; s[k] = { d: D, v: o[D], m: ['ca', 'cn', 'in', 'br', 'tr'].includes(k) ? null : M.map(x => o[x] ?? null) }; }); return s; }
+export async function releveFievre(prev){ const u = t => `https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,${t},1.0/${Object.keys(FIEVRE).join('+')}.M.N.CPI.PA._T.N.GY?startPeriod=1970-01&dimensionAtObservation=AllDimensions&format=csvfile`;
+  const [a, b] = await Promise.all([lire(u('DSD_PRICES@DF_PRICES_ALL')), lire(u('DSD_PRICES_COICOP2018@DF_PRICES_C2018_ALL'))]), n = fievreLire([a, b], new Date().toISOString().slice(0, 7)), s = { ...((prev || {}).s || {}) }, ko = [];
+  Object.values(FIEVRE).forEach(k => { if(!n[k]) ko.push(k + ' absent'); else if(s[k] && s[k].d > n[k].d) ko.push(k + ' plus ancien'); else s[k] = n[k]; }); if(!s.fr) throw new Error('France absente'); return { s, ko }; }
