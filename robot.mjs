@@ -522,6 +522,8 @@ try{
   // dans l'étape suivante du workflow (envoyer.mjs), une fois l'état réellement enregistré sur la branche site.
   if(aEnvoyer.length){ writeFileSync('envoi.enc', await chiffre(key, JSON.stringify(aEnvoyer))); say(`notifications préparées : ${aEnvoyer.length}`); }
   writeFileSync('out/historique.enc', await chiffre(key, JSON.stringify(H)));
+  // 25/12 : widget du téléphone (application Android) : toutes les données affichées, préparées par l'appli (wgListe), chiffrées avec le même mot de passe. Le journal ne donne qu'un nombre.
+  try{ const W = await page.evaluate(() => typeof wgListe === 'function' ? wgListe() : null); if(W && W.L.length){ writeFileSync('out/widget.enc', await chiffre(key, JSON.stringify({ v: 1, at: snap.at, L: W.L }))); say(`widget du téléphone : ${W.L.length} données préparées${W.rate.length ? ', rubriques en erreur : ' + W.rate.join(' ; ') : ''}`); } else if(existsSync('site/widget.enc')) copyFileSync('site/widget.enc', 'out/widget.enc'); }catch(e){ say('widget du téléphone : ' + String(e.message).slice(0, 80)); }
   // 17/10 : accès invité (second mot de passe choisi dans Réglages). Fichiers chiffrés avec le mot de passe invité, en lecture
   // seule, sans tes clés d'accès aux sites, avec seulement ce que tu as choisi de montrer. Accès coupé = fichiers non écrits.
   try{
