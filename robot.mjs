@@ -497,6 +497,8 @@ try{
     if(R.rat && (R.rat.relues.length || R.rat.restent.length)) say(`séries de la Fed plus vieilles que la dernière publication : ${R.rat.relues.length} remise(s) à jour (${R.rat.relues.join(', ')})${R.rat.restent.length ? `, encore en attente : ${R.rat.restent.join(', ')}` : ''}`);
     if(R.n) say(`${R.n} série(s) retirée(s) remplacée(s) automatiquement`); }catch(e){}
   say(`veille de la Fed et courbes préparées en ${Math.round((Date.now() - dVeille)/1000)} s, ${etapeBilan()}`);
+  // 25/12 : courbes du widget qui manquent, un peu à chaque passage (45 s au plus)
+  if(Date.now() - t0 < 420000) try{ const r = await page.evaluate(async () => typeof wgCourbes === 'function' ? await Promise.race([wgCourbes(), new Promise(ok => setTimeout(() => ok(null), 70000))]) : null); if(r) say(`courbes du widget : ${r.faits} préparée(s), ${r.total} en tout, ${r.restent} au prochain passage${r.ko.length ? `, sans courbe : ${r.ko.length}` : ''}`); }catch(e){ say('courbes du widget : ' + String(e.message).slice(0, 80)); }
   await releves; // 24/10 : relevés lancés en parallèle plus haut (pièces, or, dirigeants, données en plus)
   // 3) on récupère l'état (filtré) et on le chiffre
   // 04/12 : relu en plusieurs fois (paquets de 300 entrées) pour ne jamais faire un seul énorme bloc ; les copies brutes des réponses
