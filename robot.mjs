@@ -8,6 +8,7 @@ import { cle, chiffre, dechiffre } from './chiffre.mjs';
 import { vapidKeys, enregistrer, alertes, parisNow } from './alertes.mjs';
 import { relevePieces, releveSitesUtilisateur, verifierLivraison, releveFraisComparateur, verifierOffres, cleSite, ebayActif, ebayTester, ebayMarche, ebayAppels, ebayQuotaRestant, ebayQuotaAtteint } from './pieces.mjs';
 import { releveCouloir, releveFievre, releveMoniteur, releveFlux, releveCoeur, releveBeige, releveTaux700, releveCimetiere, releveVotes, releveVoitures, releveIa, releveOrBanques, releveOrEtf, releveInitiesMarche, releveInitiesListe, releveDefaillances, releveEurope, releveNouveaux, releveImmo, releveAmpleur, releveBofa, releveRefMetaux, releveFomc, releveTaxeMetaux, releveShillerFichier, shillerLire, inseeArretees, appliquerRemplacements, releveLivrets, releveNotesFrance, releveElections, releveBanques, releveOfficiels, releveRevisions, releveFdic, releveNino, releveCreations, releveImprevu, releveMines, releveOrFed, releveElec, releveTauxMonde, releveMonnaies, releveSolidite } from './donnees-plus.mjs';
+import { controler } from './controle.mjs'; // 25/12
 
 const t0 = Date.now();
 const say = m => console.log(`[${Math.round((Date.now()-t0)/1000)} s] ${m}`);
@@ -16,7 +17,7 @@ if(!existsSync('app.enc')){ say("aucune application publiée pour l'instant : ri
 if(!MDP){ say('secret MOT_DE_PASSE pas encore configuré : rien à faire'); process.exit(0); }
 
 // mêmes familles de données que la page reprend (jamais de clé, jamais de donnée personnelle)
-const KEEP_LS = /^mt_(sites_muets|sv_hist|history|learned_dates|etf_flows_hist|data_freshness|snapshot_temps|onchain_|halving_|yfull_|full_|resultcache_|france_result_cache|domcache_|sigmax_|guide_hyst|last_revision|oi_hist|fred_repl|autorepair|av_quota|bls_quota|tiingo_quota|dailyquota_|quota_usage_|fmp_blocked_until|jina_exhausted_until|key_issues|paid_service_health|format_ko|wl_deep|immo_stats|pieces_prix|pieces_baisse|pieces_hist|pieces_ebay|or_plus|inities|wl_inities|wl_projournal|wl_bpa|scan|secours|hasard|ruptures)/;
+const KEEP_LS = /^mt_(sites_muets|sv_hist|history|learned_dates|etf_flows_hist|data_freshness|snapshot_temps|onchain_|halving_|yfull_|full_|resultcache_|france_result_cache|domcache_|sigmax_|guide_hyst|last_revision|oi_hist|fred_repl|autorepair|av_quota|bls_quota|tiingo_quota|dailyquota_|quota_usage_|fmp_blocked_until|jina_exhausted_until|key_issues|paid_service_health|format_ko|wl_deep|immo_stats|pieces_prix|pieces_baisse|pieces_hist|pieces_ebay|or_plus|inities|wl_inities|wl_projournal|wl_bpa|scan|secours|hasard|ruptures|controle|wg_courbes)/;
 // 16/10 : les compteurs de quotas des services gratuits sont gardés d'un passage à l'autre (le robot passe bien plus souvent)
 
 const key = await cle(MDP, JSON.parse(readFileSync('sel.json', 'utf8')));
@@ -388,6 +389,17 @@ try{
     jour.bul = await page.evaluate(days => { try{ const B = pvBulletin(null, { days }); const o = {}; Object.entries(B).forEach(([id, x]) => { o[id] = { l: x.label, b: x.test.bear ? x.test.bear.note : null, u: x.test.bull ? x.test.bull.note : null, lb: x.live.bear && x.live.bear.note!=null ? x.live.bear.note : null, lu: x.live.bull && x.live.bull.note!=null ? x.live.bull.note : null }; }); return o; }catch(e){ return null; } }, pvDays);
   }catch(e){}
   jour.wl = wl;
+  // 25/12 (demande du propriétaire) : contrôle automatique des chiffres (controle.mjs) : une fois par jour, et à chaque passage tant qu'une donnée est écartée
+  try{ const C = await page.evaluate(() => { try{ return JSON.parse(localStorage.getItem('mt_controle') || 'null'); }catch(e){ return null; } }) || {}, attente = Object.keys(C.ecartes || {});
+    if((!(Date.now() - (C.at || 0) < 20*3600000) || attente.length) && Date.now() - t0 < 330000){ const complet = !(Date.now() - (C.at || 0) < 20*3600000), t1 = Date.now();
+      const lignes = () => page.evaluate(() => ctrlLignes()), lireFred = async id => await fredApiCsv(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${new Date(Date.now() - 900*86400000).toISOString().slice(0, 10)}`);
+      const passer = async cles => { const L = await lignes(); return await Promise.race([controler(cles ? L.filter(x => cles.includes(x.k + '|' + x.name)) : L, lireFred), new Promise((_, ko) => setTimeout(() => ko(new Error('trop long')), 75000))]); };
+      let R = await passer(complet ? null : attente), faux = R.filter(x => x.etat === 2);
+      if(faux.some(x => !attente.includes(x.cle))){ await page.evaluate(() => { refreshAll(true); }); await page.waitForTimeout(3000); await page.waitForFunction(() => !refreshing, null, { timeout: 100000, polling: 2000 }).catch(() => {}); await page.evaluate(() => { try{ renderSimpleViews(true); }catch(e){} }); faux = (await passer(faux.map(x => x.cle))).filter(x => x.etat === 2); }
+      const O = await page.evaluate(([R, F, c]) => ctrlEnregistrer(R, F, c), [R, faux, complet]);
+      if(faux.length) jour = Object.assign(await relever(), { wl, bul: jour.bul, rupt: jour.rupt }); faux.forEach(x => { const [o, n] = x.cle.split('|'); if(jour.raw && jour.raw[o]) delete jour.raw[o][n]; });
+      if(faux.length) jour.rupt = [...(jour.rupt || []), ...faux.map(x => x.cle.split('|')[1])];
+      say(`contrôle des chiffres : ${O.ok} juste(s), ${O.legers} petit(s) écart(s), ${faux.length} écartée(s)${faux.length ? ' (' + faux.map(x => x.cle.split('|')[1]).join(', ') + ')' : ''}, ${O.nc} sans 2e source ; ${Math.round((Date.now() - t1)/1000)} s`); } }catch(e){ say('contrôle des chiffres : ' + String(e.message).slice(0, 80)); }
   // 17/10 : désaccords entre le prix et les indicateurs (prix sur 3 mois chargés à la demande)
   try{ jour.div = await page.evaluate(async () => { try{ await divCharger(); return divTous(); }catch(e){ return null; } }); }catch(e){}
   // 09/10 (n°12) : liens « Vérifier sur… » contrôlés une fois par semaine (4 à la fois, sans rafale)
