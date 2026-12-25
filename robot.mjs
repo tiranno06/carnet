@@ -45,6 +45,9 @@ if(existsSync('abonnements.enc')){ try{ subs = JSON.parse(await dechiffre(key, r
 let avis = null; if(existsSync('avis.enc')){ try{ avis = JSON.parse(await dechiffre(key, readFileSync('avis.enc', 'utf8'))); }catch(e){ say('avis illisible'); } }
 let H = { v:1, days:{}, alerts:{} };
 if(existsSync('site/historique.enc')){ try{ H = JSON.parse(await dechiffre(key, readFileSync('site/historique.enc', 'utf8'))); }catch(e){ say('historique illisible : passage arrêté pour ne rien effacer'); process.exit(1); } }
+// 25/12 : valeurs reconnues fausses (taux à 10 ans décalés d'un pays, 23 et 24/12) : effacées, jamais remplacées par un chiffre inventé. Même liste dans l'appli (13e, FAUX_HIST)
+[{ de: '2026-12-23', a: '2026-12-24', src: 'france', noms: ['Taux OAT 10 ans', 'Écart OAT – Bund', 'OAT vs taux italien', 'Spread Italie – Allemagne', '__temp__'] }].forEach(f => Object.keys(H.days || {}).forEach(d => {
+  if(d >= f.de && d <= f.a) ['raw', 'sv'].forEach(t => { const x = H.days[d] && H.days[d][t] && H.days[d][t][f.src]; if(x) f.noms.forEach(k => delete x[k]); }); }));
 const vapid = vapidKeys(MDP);
 
 const srv = http.createServer((req, res) => {
