@@ -17,7 +17,7 @@ if(!existsSync('app.enc')){ say("aucune application publiée pour l'instant : ri
 if(!MDP){ say('secret MOT_DE_PASSE pas encore configuré : rien à faire'); process.exit(0); }
 
 // mêmes familles de données que la page reprend (jamais de clé, jamais de donnée personnelle)
-const KEEP_LS = /^mt_(sites_muets|sv_hist|history|learned_dates|etf_flows_hist|data_freshness|snapshot_temps|onchain_|halving_|yfull_|full_|resultcache_|france_result_cache|domcache_|sigmax_|guide_hyst|last_revision|oi_hist|fred_repl|autorepair|av_quota|bls_quota|tiingo_quota|dailyquota_|quota_usage_|fmp_blocked_until|jina_exhausted_until|key_issues|paid_service_health|format_ko|wl_deep|immo_stats|pieces_prix|pieces_baisse|pieces_hist|pieces_ebay|or_plus|inities|wl_inities|wl_projournal|wl_bpa|scan|secours|hasard|ruptures|controle|wg_courbes)/;
+const KEEP_LS = /^mt_(sites_muets|sv_hist|history|learned_dates|etf_flows_hist|data_freshness|snapshot_temps|onchain_|halving_|yfull_|full_|resultcache_|france_result_cache|domcache_|sigmax_|guide_hyst|last_revision|oi_hist|fred_repl|autorepair|av_quota|bls_quota|tiingo_quota|dailyquota_|quota_usage_|fmp_blocked_until|jina_exhausted_until|key_issues|paid_service_health|format_ko|wl_deep|immo_stats|pieces_prix|pieces_baisse|pieces_hist|pieces_ebay|or_plus|inities|wl_inities|wl_projournal|wl_bpa|scan|secours|hasard|ruptures|controle|wg_courbes|wg_jours)/;
 // 16/10 : les compteurs de quotas des services gratuits sont gardés d'un passage à l'autre (le robot passe bien plus souvent)
 
 const key = await cle(MDP, JSON.parse(readFileSync('sel.json', 'utf8')));
@@ -513,7 +513,7 @@ try{
     if(R.n) say(`${R.n} série(s) retirée(s) remplacée(s) automatiquement`); }catch(e){}
   say(`veille de la Fed et courbes préparées en ${Math.round((Date.now() - dVeille)/1000)} s, ${etapeBilan()}`);
   // 25/12 : courbes du widget qui manquent, un peu à chaque passage (45 s au plus)
-  if(Date.now() - t0 < 420000) try{ const r = await page.evaluate(async () => typeof wgCourbes === 'function' ? await Promise.race([wgCourbes(), new Promise(ok => setTimeout(() => ok(null), 70000))]) : null); if(r) say(`courbes du widget : ${r.faits} préparée(s), ${r.total} en tout, ${r.restent} au prochain passage${r.ko.length ? `, sans courbe : ${r.ko.length}` : ''}`); }catch(e){ say('courbes du widget : ' + String(e.message).slice(0, 80)); }
+  if(Date.now() - t0 < 420000) try{ const r = await page.evaluate(async J => { if(!window.__gmsHist) window.__gmsHist = { days: J }; return typeof wgCourbes === 'function' ? await Promise.race([wgCourbes(), new Promise(ok => setTimeout(() => ok(null), 70000))]) : null; }, Object.fromEntries(Object.entries(H.days || {}).filter(([, x]) => x && x.raw).map(([d, x]) => [d, { raw: x.raw }]))); if(r) say(`courbes du widget : ${r.faits} préparée(s), ${r.total} en tout, ${r.restent} au prochain passage${r.ko.length ? `, sans courbe : ${r.ko.length}` : ''}`); }catch(e){ say('courbes du widget : ' + String(e.message).slice(0, 80)); }
   await releves; // 24/10 : relevés lancés en parallèle plus haut (pièces, or, dirigeants, données en plus)
   // 3) on récupère l'état (filtré) et on le chiffre
   // 04/12 : relu en plusieurs fois (paquets de 300 entrées) pour ne jamais faire un seul énorme bloc ; les copies brutes des réponses
@@ -540,7 +540,7 @@ try{
   if(aEnvoyer.length){ writeFileSync('envoi.enc', await chiffre(key, JSON.stringify(aEnvoyer))); say(`notifications préparées : ${aEnvoyer.length}`); }
   writeFileSync('out/historique.enc', await chiffre(key, JSON.stringify(H)));
   // 25/12 : widget du téléphone (application Android) : toutes les données affichées, préparées par l'appli (wgListe), chiffrées avec le même mot de passe. Le journal ne donne qu'un nombre.
-  try{ const W = await page.evaluate(() => typeof wgListe !== 'function' ? null : typeof wgCompleter === 'function' ? wgCompleter(wgListe()) : wgListe()); if(W && W.L.length){ writeFileSync('out/widget.enc', await chiffre(key, JSON.stringify({ v: 1, at: snap.at, L: W.L }))); say(`widget du téléphone : ${W.L.length} données préparées, ${W.L.filter(x => x.h || x.B || x.b || x.l != null).length} avec graphique${W.rate.length ? ', rubriques en erreur : ' + W.rate.join(' ; ') : ''}`); } else if(existsSync('site/widget.enc')) copyFileSync('site/widget.enc', 'out/widget.enc'); }catch(e){ say('widget du téléphone : ' + String(e.message).slice(0, 80)); }
+  try{ const W = await page.evaluate(() => typeof wgListe !== 'function' ? null : typeof wgCompleter === 'function' ? wgCompleter(wgListe()) : wgListe()); if(W && W.L.length){ writeFileSync('out/widget.enc', await chiffre(key, JSON.stringify({ v: 1, at: snap.at, L: W.L, ...(W.M ? { M: W.M } : {}), ...(W.V ? { V: W.V } : {}) }))); say(`widget du téléphone : ${W.L.length} données préparées, ${W.L.filter(x => x.h || x.B || x.b || x.l != null).length} avec graphique${W.rate.length ? ', rubriques en erreur : ' + W.rate.join(' ; ') : ''}`); } else if(existsSync('site/widget.enc')) copyFileSync('site/widget.enc', 'out/widget.enc'); }catch(e){ say('widget du téléphone : ' + String(e.message).slice(0, 80)); }
   // 17/10 : accès invité (second mot de passe choisi dans Réglages). Fichiers chiffrés avec le mot de passe invité, en lecture
   // seule, sans tes clés d'accès aux sites, avec seulement ce que tu as choisi de montrer. Accès coupé = fichiers non écrits.
   try{
@@ -565,7 +565,7 @@ try{
       }
     }
   }catch(e){ say('accès invité : préparation impossible'); }
-  copyFileSync('app.enc', 'out/app.enc'); copyFileSync('index.html', 'out/index.html'); copyFileSync('sel.json', 'out/sel.json');
+  copyFileSync('app.enc', 'out/app.enc'); if(existsSync('widget-apk.enc')) copyFileSync('widget-apk.enc', 'out/widget-apk.enc'); copyFileSync('index.html', 'out/index.html'); copyFileSync('sel.json', 'out/sel.json');
   if(existsSync('static')) for(const f of readdirSync('static')) copyFileSync('static/'+f, 'out/'+f); // icônes, manifeste, service worker
   writeFileSync('out/.nojekyll', '');
   say(`état enregistré : ${Object.keys(st.ls).length} historiques, ${Object.keys(st.idb).length} données en cache`);
