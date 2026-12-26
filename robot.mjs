@@ -466,6 +466,8 @@ try{
   say(`relevé du jour enregistré (${Object.keys(H.days).length} jours) ; alertes : ${Object.entries(al.counts).map(([k, n]) => k + ' ' + n).join(', ')}`);
   // 16/10 : les notifications partent à la fin, une fois l'état enregistré (plus de doublons si le passage échoue avant)
   const aEnvoyer = al.out.length && !process.env.DIAG ? al.out : [];
+  // 26/12 : les 15 dernières notifications sont gardées (historique chiffré) pour la donnée « Dernières alertes » du widget
+  { const vus = new Set((H.avis || []).slice(-15).map(x => x.t + x.b)); for(const o of aEnvoyer){ if(/^carnet-(essai|bienvenue|matin|hebdo|mois)$/.test(o.tag) || vus.has(o.title + o.body)) continue; vus.add(o.title + o.body); (H.avis = H.avis || []).push({ at: Date.now(), t: o.title, b: String(o.body).slice(0, 300) }); } if(H.avis) H.avis = H.avis.slice(-15); }
   await page.evaluate(() => { try{ snapshotHistory(); }catch(e){} });
   await idle(6000, 30000);
   await page.waitForTimeout(3000); // écritures différées (fraîcheur, historiques)
@@ -540,7 +542,7 @@ try{
   if(aEnvoyer.length){ writeFileSync('envoi.enc', await chiffre(key, JSON.stringify(aEnvoyer))); say(`notifications préparées : ${aEnvoyer.length}`); }
   writeFileSync('out/historique.enc', await chiffre(key, JSON.stringify(H)));
   // 25/12 : widget du téléphone (application Android) : toutes les données affichées, préparées par l'appli (wgListe), chiffrées avec le même mot de passe. Le journal ne donne qu'un nombre.
-  try{ const W = await page.evaluate(() => typeof wgListe !== 'function' ? null : typeof wgCompleter === 'function' ? wgCompleter(wgListe()) : wgListe()); if(W && W.L.length){ writeFileSync('out/widget.enc', await chiffre(key, JSON.stringify({ v: 1, at: snap.at, L: W.L, ...(W.M ? { M: W.M } : {}), ...(W.V ? { V: W.V } : {}) }))); say(`widget du téléphone : ${W.L.length} données préparées, ${W.L.filter(x => x.h || x.B || x.b || x.l != null).length} avec graphique${W.rate.length ? ', rubriques en erreur : ' + W.rate.join(' ; ') : ''}`); } else if(existsSync('site/widget.enc')) copyFileSync('site/widget.enc', 'out/widget.enc'); }catch(e){ say('widget du téléphone : ' + String(e.message).slice(0, 80)); }
+  try{ const W = await page.evaluate(avis => { if(typeof wgListe !== 'function') return null; if(window.__gmsHist) window.__gmsHist.avis = avis; return typeof wgCompleter === 'function' ? wgCompleter(wgListe()) : wgListe(); }, H.avis || []); if(W && W.L.length){ writeFileSync('out/widget.enc', await chiffre(key, JSON.stringify({ v: 1, at: snap.at, ...W, rate: undefined }))); say(`widget du téléphone : ${W.L.length} données préparées, ${W.L.filter(x => x.h || x.B || x.b || x.l != null).length} avec graphique${W.rate.length ? ', rubriques en erreur : ' + W.rate.join(' ; ') : ''}`); } else if(existsSync('site/widget.enc')) copyFileSync('site/widget.enc', 'out/widget.enc'); }catch(e){ say('widget du téléphone : ' + String(e.message).slice(0, 80)); }
   // 17/10 : accès invité (second mot de passe choisi dans Réglages). Fichiers chiffrés avec le mot de passe invité, en lecture
   // seule, sans tes clés d'accès aux sites, avec seulement ce que tu as choisi de montrer. Accès coupé = fichiers non écrits.
   try{
