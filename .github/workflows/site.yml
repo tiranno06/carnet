@@ -23,3 +23,18 @@ jobs:
         with:
           path: .
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # 26/12 : le widget du téléphone est prévenu que ses chiffres sont prêts (signal sans contenu)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          ref: main
+          path: programme
+          sparse-checkout: signal.mjs
+          sparse-checkout-cone-mode: false
+      - name: Prévenir le widget
+        continue-on-error: true
+        timeout-minutes: 3
+        run: node programme/signal.mjs . "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
+        env:
+          MOT_DE_PASSE: ${{ secrets.MOT_DE_PASSE }}
