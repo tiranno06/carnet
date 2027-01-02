@@ -6,7 +6,7 @@
 const UA = { 'user-agent': 'carnet-robot' }, NAV = { 'user-agent': 'Mozilla/5.0' }, D = 86400000;
 const get = async (u, h = NAV, ms = 15000) => { const r = await fetch(u, { headers: h, signal: AbortSignal.timeout(ms) }); if(!r.ok) throw new Error('HTTP ' + r.status); return r; };
 const json = async (u, h) => (await get(u, h)).json(), jour = t => new Date(t).toISOString().slice(0, 10);
-export const nombres = t => [...String(t).replace(/[\s\u00a0\u202f]/g, '').replace(/[−–]/g, '-').replace(/(\d)\.(\d{3})(?!\d)/g, '$1$2').replace(/(\d),(\d)/g, '$1.$2').matchAll(/[-+]?\d+(\.\d+)?/g)].map(m => +m[0]);
+export const nombres = t => [...String(t).replace(/[\s\u00a0\u202f]/g, '').replace(/[−–]/g, '-').replace(/(^|[^\d.])([1-9]\d{0,2})\.(\d{3})(?!\d)/g, '$1$2$3').replace(/(\d),(\d)/g, '$1.$2').matchAll(/[-+]?\d+(\.\d+)?/g)].map(m => +m[0]);
 // 0 = juste, 1 = petit écart, 2 = gros écart. Il suffit qu'un des nombres du texte soit proche d'une des dernières valeurs publiées
 export function juger(texte, refs, abs = 0.15, rel = 0.04, fort = 4){ const V = nombres(texte), R = (refs || []).filter(x => x != null && isFinite(x)); if(!V.length || !R.length) return null;
   const pres = (a, r) => V.some(v => R.some(x => Math.abs(v - x) <= a || Math.abs(Math.abs(v) - Math.abs(x)) <= a || (x !== 0 && Math.abs(v/x - 1) <= r))); return pres(abs, rel) ? 0 : pres(abs*fort, rel*fort) ? 1 : 2; }
@@ -28,7 +28,7 @@ export const SECONDES = [
   [/^Activité du réseau Bitcoin/, 'Blockchain.com', async () => { const V = (await json('https://api.blockchain.info/charts/hash-rate?timespan=6months&format=json&sampled=false')).values.map(x => [x.x, x.y]); const f = [7, 14, 30].flatMap(n => [85, 91, 97].map(j => (moy(V, n)/moy(V, n, V.length - j) - 1)*100)); return { refs: f, abs: 8, rel: 0, fort: 3 }; }],
   [/^Liquidité mondiale/, 'Fed (taux réel DFII10)', async L => ({ refs: (await L.fred('DFII10')).slice(-6).map(x => x[1]), abs: 0.1, rel: 0.04 })],
   [/^Banques vs autres secteurs/, 'Yahoo (recalculé)', async L => { const v = async s => { const S = await L.yahoo(s), f = S[S.length - 1], c = jour(Date.parse(f[0]) - 91*D), i = S.findIndex(x => x[0] >= c); return (f[1]/S[i][1] - 1)*100; }, m = async T => (await Promise.all(T.map(v))).reduce((a, b) => a + b, 0)/T.length; return { refs: [await m(['BNP.PA', 'GLE.PA', 'CS.PA']) - await m(['MC.PA', 'TTE.PA', 'SAN.PA', 'AI.PA', 'DG.PA', 'CA.PA'])], abs: 2.5, rel: 0, fort: 3 }; }],
-  [/^Tendance de fond du S&P/, 'Yahoo (moyennes 50 et 200 séances recalculées)', async L => { const S = await L.yahoo('^GSPC'); return { mot: moy(S, 50) > moy(S, 200) ? /golden/i : /death/i, marge: Math.abs(moy(S, 50)/moy(S, 200) - 1) > 0.01 }; }],
+  [/^Tendance de fond du S&P/, 'Yahoo (moyennes 50 et 200 séances recalculées)', async L => { const S = await L.yahoo('^GSPC'); return { mot: moy(S, 50) > moy(S, 200) ? /golden|hausse/i : /death|baisse/i, marge: Math.abs(moy(S, 50)/moy(S, 200) - 1) > 0.01 }; }],
   // taux par pays : moyenne du mois (BCE) et cours du jour (Trading Economics)
   [/^Taux OAT 10 ans/, 'BCE et Trading Economics', async L => ({ refs: [await L.te('france'), ...(await L.fred('IRLTLT01FRM156N')).slice(-1).map(x => x[1])], abs: 0.25, rel: 0, fort: 2.4 })],
   [/^OAT vs taux italien/, 'Trading Economics et BCE', async L => { const [a, b] = [await L.te('france'), await L.te('italy')], F = (await L.fred('IRLTLT01FRM156N')).pop(), I = (await L.fred('IRLTLT01ITM156N')).pop(); return { refs: [a && b ? a - b : null, F[1] - I[1]], abs: 0.2, rel: 0, fort: 2.5 }; }],

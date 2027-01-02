@@ -329,7 +329,7 @@ try{
   // 3 min au plus) : les appareils les reçoivent tout prêts au lieu de les refaire eux-mêmes
   try{
     const bt = await page.evaluate(async () => {
-      const L = [['backtest-trad-v4', 'runTemperatureBacktest'], ['backtest-crypto-v2', 'runCryptoBacktest'], ['backtest-gold-v3', 'runGoldBacktest'], ['backtest-guide-v4', 'runGuideBacktest']];
+      const L = typeof BT_TESTS === 'undefined' ? [] : BT_TESTS; // la liste de l'appli (18)
       const age = []; for(const [k, f] of L){ if(typeof window[f] !== 'function') continue; let c = null; try{ c = await idbGet('mt_dailycache_'+k); }catch(e){} const a = c ? Date.now() - c.ts : Infinity; if(a > 6*86400000) age.push([a, k, f]); }
       if(!age.length) return null; age.sort((x, y) => y[0] - x[0]); const [, k, f] = age[0];
       try{ await Promise.race([window[f](true), new Promise(r => setTimeout(r, 180000))]); }catch(e){ return k + ' : échec'; }
@@ -556,11 +556,12 @@ try{
           || (voir.plan && /^mt_(dca_plan|fonds_euros|trad_rule)$/.test(k)) || (voir.suivi && /^mt_(watchlist|pro_dessins)$/.test(k));
         const persoG = Object.fromEntries(Object.entries(perso).filter(([k]) => montre(k)));
         const HG = { v: 1, days: {}, bul: H.bul, bulHist: H.bulHist, sante: H.sante, liens: H.liens, ...(voir.plan ? { dca: H.dca, dcaLast: H.dcaLast, matin: H.matin } : {}), ...(voir.suivi ? { wlv: H.wlv } : {}) };
-        Object.entries(H.days || {}).forEach(([d, x]) => { if(!x) return; const { mv, ...reste } = x; HG.days[d] = voir.metaux && mv ? { ...reste, mv } : reste; });
+        Object.entries(H.days || {}).forEach(([d, x]) => { if(!x) return; const { mv, wl, ...reste } = x; HG.days[d] = { ...reste, ...(voir.metaux && mv ? { mv } : {}), ...(voir.suivi && wl ? { wl } : {}) }; /* 01/01 : ni tes pièces, ni ta liste de suivi, si tu ne les partages pas */ });
         writeFileSync('out/invite-app.enc', await chiffre(kg, sansCles));
         // liste de suivi non partagée : rien qui la révèle (analyses mt_wl_…, données en cache portant un de ses codes)
         let codes = []; try{ codes = JSON.parse(perso.mt_watchlist || '[]').map(x => x && x.s).filter(s => s && s.length >= 3); }catch(e){}
-        const cache = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !/^mt_immo_/.test(k) && (voir.suivi || (!/^mt_wl_/.test(k) && !codes.some(s => k.includes(s)))))); // 11/11 : ta commune (immobilier) n'est jamais montrée à l'invité
+        const WG = /^mt_wg_(courbes|jours)$/, cacher = k => /^mt_immo_/.test(k) || (!voir.metaux && /^mt_(pieces_|metal)/.test(k)) || ((!voir.metaux || !voir.suivi) && WG.test(k)) || (!voir.suivi && (/^mt_wl_/.test(k) || codes.some(s => k.includes(s))));
+        const cache = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !cacher(k))); // 11/11 : ta commune (immobilier) n'est jamais montrée à l'invité ; 01/01 : ni les pièces que tu suis, ni les valeurs du widget, si tu ne les partages pas
         writeFileSync('out/invite-data.enc', await chiffre(kg, JSON.stringify({ v: 1, at: snap.at, ls: cache(snap.ls), idb: cache(snap.idb), perso: persoG, invite: voir })));
         writeFileSync('out/invite-hist.enc', await chiffre(kg, JSON.stringify(HG)));
         say('accès invité : fichiers préparés');

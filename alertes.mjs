@@ -8,14 +8,10 @@ const b64u = buf => Buffer.from(buf).toString('base64').replace(/\+/g, '-').repl
 // Clés « VAPID » (identité du robot auprès des services de notification), déduites du mot de passe :
 // toujours les mêmes, sans nouveau secret à configurer. La clé publique est fournie à la page.
 // 16/10 : calcul lent (600 000 tours, comme le chiffrement) : la clé publique, vue par les services de notification,
-// ne permet plus de deviner rapidement le mot de passe. L'ancienne clé (calcul rapide) reste utilisée en secours
-// pour les appareils pas encore réabonnés (ils se réabonnent tout seuls à leur prochaine ouverture).
+// ne permet pas de deviner rapidement le mot de passe.
 const paire = d => { const ec = createECDH('prime256v1'); ec.setPrivateKey(d); return { publicKey: b64u(ec.getPublicKey()), privateKey: b64u(d) }; };
 export function vapidKeys(motDePasse){
-  const k = paire(pbkdf2Sync(motDePasse, 'carnet-vapid-v2', 600000, 32, 'sha256'));
-  // 17/10 : secours retiré automatiquement après le 15/11/2026 (tous les appareils ouverts d'ici là se seront réabonnés)
-  if(Date.now() < Date.UTC(2026, 10, 15)) k.ancienne = paire(createHash('sha256').update('carnet-vapid|' + motDePasse).digest());
-  return k;
+  return paire(pbkdf2Sync(motDePasse, 'carnet-vapid-v2', 600000, 32, 'sha256'));
 }
 export const empreinte = endpoint => createHash('sha256').update(String(endpoint)).digest('hex').slice(0, 16);
 
@@ -63,9 +59,9 @@ export function enregistrer(H, st){
 }
 
 const AVIS = { publication: ["🛠️ Carnet : une mise à jour n'a pas pu être publiée", "L'ancienne version reste en ligne et fonctionne : rien à faire."],
-  audit: ["🩺 Carnet : la vérification de Claude a trouvé quelque chose", 'Ouvre Claude pour lire le bilan.'], action: ['💬 Carnet : Claude a besoin de ta réponse', 'Une tâche programmée attend ta décision : ouvre Claude.'],
+  audit: ["🩺 Carnet : le contrôle a trouvé quelque chose", 'Le détail est dans Réglages, Santé du Carnet.'], action: ['💬 Carnet : une réponse est attendue', 'Regarde Réglages, Santé du Carnet.'],
   checkup: ['🩺 Carnet : le contrôle de la semaine a trouvé un problème', 'Rien à faire : le robot continue ses réparations automatiques. Le détail est dans la Santé du Carnet.'],
-  test: ['🔔 Carnet : test des avis de Claude réussi', 'Les avis de Claude arrivent bien sur cet appareil. Rien à faire.'] };
+  test: ['🔔 Carnet : essai des notifications réussi', 'Les notifications arrivent bien sur cet appareil. Rien à faire.'] };
 export function alertes(H, st, subs){
   const A = H.alerts = H.alerts || {}; const now = parisNow();
   const msgs = { zones: [], prevision: [], hebdo: [], pannes: [], agenda: [], matin: [], xc: [], susp: [], wl: [], wlv: [], liens: [] };
@@ -150,7 +146,7 @@ export function alertes(H, st, subs){
   if(st.div && typeof st.div === 'object'){ A.div = A.div || {}; const NOMS = { traditional:'📈 Actions', france:'🇫🇷 France', metals:'🥇 Or', crypto:'◈ Bitcoin' };
     const pc = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1).replace('.', ',') + ' %';
     Object.entries(st.div).forEach(([k, r]) => { if(!r) return; const s = r.sens || null;
-      if(s && s !== A.div[k]) msgs.div.push(`${NOMS[k] || k} : ${s === 'baisse' ? `le prix monte (${pc(r.evo)} en ${r.jours} j) mais ${r.pires.length} indicateurs sur ${r.n} se dégradent` : `le prix baisse (${pc(r.evo)} en ${r.jours} j) mais ${r.mieux.length} indicateurs sur ${r.n} s'améliorent`}`);
+      if(s && s !== A.div[k]) msgs.div.push(`${NOMS[k] || k} : ${s === 'baisse' ? `le prix monte (${pc(r.evo)} en ${r.jours} jours) mais ${r.pires.length} indicateurs sur ${r.n} se dégradent` : `le prix baisse (${pc(r.evo)} en ${r.jours} jours) mais ${r.mieux.length} indicateurs sur ${r.n} s'améliorent`}`);
       A.div[k] = s; }); }
   // 3 terdecies (20/10). analyse pro : changement du feu de tendance (10 mois) d'une ligne suivie ; tes lignes tracées
   // franchies ; retour dans un bloc d'ordres acheteur. Chaque événement n'est envoyé qu'une fois.
@@ -267,7 +263,7 @@ export function alertes(H, st, subs){
   const out = [];
   // 16/10 : abonnements expirés (appareil réinitialisé, navigateur désinstallé…) mis de côté, sauf s'ils ont été refaits depuis
   const morts = (H.subMorts && !Array.isArray(H.subMorts)) ? H.subMorts : {};
-  for(const s of subs || []){
+  for(const s of (subs || []).filter(x => x && !x.off)){
     if(!s || !s.endpoint || !s.keys) continue;
     const mort = morts[empreinte(s.endpoint)]; if(mort && !((s.at || 0) > mort)) continue;
     const pr = Object.assign({ zones:true, prevision:true, hebdo:true, pannes:true, agenda:true, matin:false, suivi:true, gave:true }, s.prefs || {});
@@ -330,9 +326,7 @@ export async function envoyer(liste, vapid){
     const go = k => webpush.sendNotification(sub, msg, { TTL: 12*3600, urgency: 'normal', vapidDetails: det(k) });
     const note = (bon, code) => { if(n.s.id) par.push({ id: n.s.id, ok: bon, code: code || null, essai: n.tag === 'carnet-essai' }); };
     try{ await go(vapid); ok++; note(true); }
-    catch(e){
-      let err = e;
-      if(vapid.ancienne && (e.statusCode === 401 || e.statusCode === 403)){ try{ await go(vapid.ancienne); ok++; note(true); continue; }catch(e2){ err = e2; } }
+    catch(err){
       ko++; note(false, err.statusCode || 'réseau'); if(err.statusCode === 404 || err.statusCode === 410) morts.push(empreinte(n.s.endpoint));
     }
   }

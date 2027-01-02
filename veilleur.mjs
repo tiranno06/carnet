@@ -72,7 +72,7 @@ for(const wf of relancer){
 // 4 passages du robot terminés EN ÉCHEC d'affilée (environ 1 h) → notification tout de suite (une fois par 12 h), et le journal le dit
 let echecsSuite = 0;
 try{ const R = ((await json('actions/workflows/robot.yml/runs?status=completed&per_page=12')).workflow_runs || []).filter(r => r.conclusion !== 'cancelled' && r.conclusion !== 'skipped');
-  for(const r of R){ if(r.conclusion === 'failure') echecsSuite++; else break; }
+  for(const r of R){ if(r.conclusion === 'failure' || r.conclusion === 'timed_out') echecsSuite++; else break; }
   if(echecsSuite) say(`robot : ${echecsSuite} échec(s) d'affilée`); }catch(e){}
 // ---- 2. fraîcheur de ce que tu vois (dernière publication réussie du site, sinon dernières données) ----
 const vu = siteTs && dataTs ? Math.min(siteTs, dataTs) : (siteTs || dataTs);
@@ -97,7 +97,7 @@ if(vu){
     if(!MOT_DE_PASSE || !existsSync('abonnements.enc')) say("pas d'appareil abonné aux notifications");
     else try{
       const key = await cle(MOT_DE_PASSE, JSON.parse(readFileSync('sel.json', 'utf8')));
-      const subs = JSON.parse(await dechiffre(key, readFileSync('abonnements.enc', 'utf8'))).subs || [];
+      const subs = JSON.parse(await dechiffre(key, readFileSync('abonnements.enc', 'utf8'))).subs?.filter(s => s && !s.off) || [];
       const liste = subs.filter(s => s && s.endpoint && s.keys && (!s.prefs || s.prefs.pannes !== false)).map(s => ({ s, ...msg, url: './' }));
       const r = await envoyer(liste, vapidKeys(MOT_DE_PASSE));
       say(`notifications : ${r.ok} envoyée(s), ${r.ko} en échec`);
@@ -134,7 +134,7 @@ try{
   }
   if(msg && !etatIllisible && MOT_DE_PASSE && existsSync('abonnements.enc')){
     const key = await cle(MOT_DE_PASSE, JSON.parse(readFileSync('sel.json', 'utf8')));
-    const subs = JSON.parse(await dechiffre(key, readFileSync('abonnements.enc', 'utf8'))).subs || [];
+    const subs = JSON.parse(await dechiffre(key, readFileSync('abonnements.enc', 'utf8'))).subs?.filter(s => s && !s.off) || [];
     const r = await envoyer(subs.filter(s => s && s.endpoint && s.keys && (!s.prefs || s.prefs.pannes !== false)).map(s => ({ s, ...msg, url: './' })), vapidKeys(MOT_DE_PASSE));
     say(`notification déclencheur : ${r.ok} envoyée(s)`);
   }

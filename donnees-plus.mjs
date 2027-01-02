@@ -763,13 +763,13 @@ async function elecReleve(p){
 async function shortReleve(p){
   const j = { ...((p && p.j) || {}) }, aLire = [];
   for(let k = 1; k <= 380 && aLire.length < 8; k++){ const t = new Date(Date.now() - k*86400000), wd = t.getUTCDay(); if(wd === 0 || wd === 6) continue;
-    const d = t.toISOString().slice(0, 10); if(j[d] || (p && p.absent && p.absent.includes(d))) continue; aLire.push(d); }
-  const absent = [...((p && p.absent) || [])];
-  for(const d of aLire){ let t; try{ t = await lire(`https://cdn.finra.org/equity/regsho/daily/CNMSshvol${d.replace(/-/g, '')}.txt`); }catch(e){ if(/ (403|404)$/.test(e.message)){ absent.push(d); continue; } throw e; }
+    const d = t.toISOString().slice(0, 10); if(j[d] || (p && p.v2 && p.absent && p.absent.includes(d))) continue; aLire.push(d); }
+  const absent = [...((p && p.v2 && p.absent) || [])];
+  for(const d of aLire){ let t; try{ t = await lire(`https://cdn.finra.org/equity/regsho/daily/CNMSshvol${d.replace(/-/g, '')}.txt`); }catch(e){ if(/ (403|404)$/.test(e.message)){ if(Date.now() - Date.parse(d) > 4*86400000) absent.push(d); continue; } /* 01/01 : pas encore publié n'est pas « jour férié » : redemandé pendant 4 jours */ throw e; }
     let sv = 0, tv = 0; const S = {}; t.split('\n').slice(1).forEach(l => { const c = l.split('|'); if(c.length < 5) return; const a = +c[2], b = +c[4]; if(!(b > 0)) return; sv += a; tv += b; if(c[1] === 'SPY' || c[1] === 'QQQ') S[c[1]] = +(a/b*100).toFixed(1); });
     if(tv > 0) j[d] = { r: +(sv/tv*100).toFixed(2), spy: S.SPY ?? null, qqq: S.QQQ ?? null }; }
   const ks = Object.keys(j).sort(), deb = new Date(Date.now() - 365*86400000).toISOString().slice(0, 10);
-  return { j: garder(j, 400), absent: absent.filter(d => d > deb).slice(-200), plein: ks.length > 0 && ks[0] <= new Date(Date.now() - 360*86400000).toISOString().slice(0, 10) };
+  return { v2: 1, j: garder(j, 400), absent: absent.filter(d => d > deb).slice(-200), plein: ks.length > 0 && ks[0] <= new Date(Date.now() - 360*86400000).toISOString().slice(0, 10) };
 }
 // 11/11 (soir) : les 25 plus grandes fortunes du monde en direct (classement Forbes) : fortune, fortune de la veille, source ; total noté chaque jour
 async function fortunesReleve(p){
@@ -846,7 +846,7 @@ export function robotsLire(t, url){ const u = new URL(url), p = u.pathname + u.s
   for(const l of String(t).split(/\r?\n/)){ const m = l.replace(/#.*/, '').trim().match(/^([a-z-]+)\s*:\s*(.*)$/i); if(!m) continue; const k = m[1].toLowerCase(), v = m[2].trim();
     if(k === 'user-agent'){ if(vu){ pourNous = false; vu = false; } if(v === '*') pourNous = true; continue; } if(k !== 'allow' && k !== 'disallow') continue; vu = true; if(pourNous && v) (k === 'allow' ? A : D).push(v); }
   const va = x => new RegExp('^' + x.replace(/\$$/, '').split('*').map(y => y.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + (x.endsWith('$') ? '$' : '')).test(p), lg = L => Math.max(-1, ...L.filter(va).map(x => x.length)); return lg(A) >= lg(D); }
-async function robotsPermis(url){ let t; try{ t = await lire(`${new URL(url).origin}/robots.txt`); }catch(e){ return true; } return robotsLire(t, url); } // pas de robots.txt = permis
+async function robotsPermis(url){ let t; try{ t = await lire(`${new URL(url).origin}/robots.txt`); }catch(e){ return / 4(?!29)\d\d$/.test(e.message); } return robotsLire(t, url); } // pas de robots.txt (erreur 4xx) = permis ; site en panne = on attend
 // 22/11 (soir, demande du propriétaire : d'autres sources fiables) : c. Newsquawk (service d'information financière qui autorise
 // explicitement les robots dans son robots.txt) : sa page publique des titres du jour donne chaque mois un titre du type
 // « BofA Fund Manager Survey … cash levels are at 3.6% ». La page ne garde qu'environ une journée de titres : le robot la relit
