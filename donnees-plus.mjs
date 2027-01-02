@@ -492,49 +492,56 @@ export function lireCarburants(buf){ // feuille « Prices with taxes » : colonn
 }
 // 22/11 (soir) : Energy-Charts limite le nombre de demandes (« 429 ») et coupe parfois la connexion (« fetch failed ») : une pause de 2 s
 // entre deux demandes, et 2 essais (8 s d'attente) avant d'abandonner pour ce passage ; ce qui a déjà été lu est gardé (repris au passage suivant)
-async function lireEC(url){ let e0; for(const att of [0, 8000]){ if(att) await new Promise(r => setTimeout(r, att)); await new Promise(r => setTimeout(r, 2000));
-  try{ return await lire(url); }catch(e){ e0 = e; if(!/ 429$| 5\d\d$|fetch failed|timeout|aborted/i.test(String(e.message))) throw e; } } throw e0; }
+// 02/01 : site en panne (504 au bout de longues secondes) : un seul nouvel essai, seulement si la réponse a été rapide, puis plus rien pendant ce passage
+let ecPanne = null;
+async function lireEC(url){ if(ecPanne) throw new Error(ecPanne); let e0; for(const att of [0, 8000]){ const t0 = Date.now(); if(att) await new Promise(r => setTimeout(r, att)); await new Promise(r => setTimeout(r, 2000));
+  try{ return await lire(url); }catch(e){ e0 = e; if(!/ 429$| 5\d\d$|fetch failed|timeout|aborted/i.test(String(e.message))) throw e; if(Date.now() - t0 > 20000) break; } } ecPanne = String(e0.message); throw e0; }
 export async function releveNouveaux(prev){
   const o = { ...(prev || {}) }, vieux = (k, h = 20) => !o[k] || !o[k].at || Date.now() - o[k].at > h*3600000, err = [];
-  const essai = async (k, f, h) => { if(!vieux(k, h)) return; try{ o[k] = { ...(await f(o[k])), at: Date.now() }; }catch(e){ err.push(k + ' : ' + e.message); } };
-  await essai('eu1a', async () => { const r = await bce('YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_1Y'); return { mois: moyMois(r), der: r[r.length - 1] }; });
-  await essai('insee', async () => ({ menages: await insee('001587668'), affaires: await insee('001565530'), logements: await insee('010567059') }));
-  await essai('carbu', async () => ({ sem: lireCarburants(await lire('https://energy.ec.europa.eu/document/download/906e60ca-8b6a-44e7-8589-652854d2fd3f_en?filename=Weekly_Oil_Bulletin_Prices_History_maticni_4web.xlsx', true)).slice(-1100) }), 70);
-  await essai('sge', async () => { const r = await fetch('https://en.sge.com.cn/graph/DayilyJzj', { method: 'POST', headers: { 'user-agent': UA, 'content-type': 'application/x-www-form-urlencoded' }, body: 'start=&end=', signal: AbortSignal.timeout(60000) });
+  // 02/01 : quatre relevés à la fois (avant : l'un après l'autre, un site en panne faisait attendre tous les autres) ; les deux d'Energy-Charts restent l'un derrière l'autre.
+  // Un site qui a fait attendre plus de 20 secondes pour rien n'est redemandé qu'au bout de 40 minutes (`pause`).
+  const file = [], faire = async ([k, f]) => { const t0 = Date.now(); try{ o[k] = { ...(await f(o[k])), at: Date.now() }; if(o.pause) delete o.pause[k]; }catch(e){ err.push(k + ' : ' + e.message); if(Date.now() - t0 > 20000) o.pause = { ...(o.pause || {}), [k]: Date.now() }; } };
+  const essai = (k, f, h) => { if(vieux(k, h) && !(o.pause && Date.now() - (o.pause[k] || 0) < 40*60000)) file.push([k, f]); };
+  essai('eu1a', async () => { const r = await bce('YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_1Y'); return { mois: moyMois(r), der: r[r.length - 1] }; });
+  essai('insee', async () => ({ menages: await insee('001587668'), affaires: await insee('001565530'), logements: await insee('010567059') }));
+  essai('carbu', async () => ({ sem: lireCarburants(await lire('https://energy.ec.europa.eu/document/download/906e60ca-8b6a-44e7-8589-652854d2fd3f_en?filename=Weekly_Oil_Bulletin_Prices_History_maticni_4web.xlsx', true)).slice(-1100) }), 70);
+  essai('sge', async () => { const r = await fetch('https://en.sge.com.cn/graph/DayilyJzj', { method: 'POST', headers: { 'user-agent': UA, 'content-type': 'application/x-www-form-urlencoded' }, body: 'start=&end=', signal: AbortSignal.timeout(60000) });
     if(!r.ok) throw new Error('SGE ' + r.status); const d = await r.json(), z = (d.zp || []).filter(x => x && x[1] > 0).map(x => [new Date(x[0] + 8*3600000).toISOString().slice(0, 10), x[1]]);
     if(z.length < 500) throw new Error('SGE : historique trop court'); return { jours: z.slice(-2600) }; });
-  await essai('lbma', async p => { const t = (await lire('https://www.lbma.org.uk/prices-and-data/london-vault-data')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  essai('lbma', async p => { const t = (await lire('https://www.lbma.org.uk/prices-and-data/london-vault-data')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
     const m = t.match(/As at end (\w+) (\d{4}), the amount of gold held in London vaults was ([\d,.]+) tonnes(?: \(a ([\d.]+)% (increase|decrease))?[\s\S]{0,300}?([\d,.]+) tonnes of silver(?: \(a ([\d.]+)% (increase|decrease))?/i); if(!m) throw new Error('LBMA : page changée');
     const mo = { january:1, february:2, march:3, april:4, may:5, june:6, july:7, august:8, september:9, october:10, november:11, december:12 }[m[1].toLowerCase()]; if(!mo) throw new Error('LBMA : mois illisible');
     const k = `${m[2]}-${String(mo).padStart(2, '0')}`, hist = { ...((p && p.hist) || {}) }; const pc = (v, sens) => v == null ? null : (sens === 'decrease' ? -1 : 1)*+v; hist[k] = { or: +m[3].replace(/,/g, ''), orPc: pc(m[4], m[5]), ag: +m[6].replace(/,/g, ''), agPc: pc(m[7], m[8]) }; return { hist: garder(hist, 240) }; });
-  await essai('btc', async () => { const ch = async n => { const d = JSON.parse(await lire(`https://api.blockchain.info/charts/${n}?timespan=3years&format=json&sampled=true`)); return (d.values || []).map(v => [new Date(v.x*1000).toISOString().slice(0, 10), +(+v.y).toPrecision(5)]); };
+  essai('btc', async () => { const ch = async n => { const d = JSON.parse(await lire(`https://api.blockchain.info/charts/${n}?timespan=3years&format=json&sampled=true`)); return (d.values || []).map(v => [new Date(v.x*1000).toISOString().slice(0, 10), +(+v.y).toPrecision(5)]); };
     return { hash: await ch('hash-rate'), frais: await ch('transaction-fees-usd'), adr: await ch('n-unique-addresses') }; });
-  await essai('stable', async () => { const d = JSON.parse(await lire('https://stablecoins.llama.fi/stablecoincharts/all')), L = d.map(x => [new Date(+x.date*1000).toISOString().slice(0, 10), Math.round((x.totalCirculatingUSD && x.totalCirculatingUSD.peggedUSD) || 0)/1e6]).filter(x => x[1] > 0);
+  essai('stable', async () => { const d = JSON.parse(await lire('https://stablecoins.llama.fi/stablecoincharts/all')), L = d.map(x => [new Date(+x.date*1000).toISOString().slice(0, 10), Math.round((x.totalCirculatingUSD && x.totalCirculatingUSD.peggedUSD) || 0)/1e6]).filter(x => x[1] > 0);
     if(L.length < 365) throw new Error('DefiLlama : historique trop court'); const mois = {}; L.forEach(([d, v]) => { mois[d.slice(0, 7)] = Math.round(v); }); return { mois, jours: L.slice(-400).map(([d, v]) => [d, Math.round(v)]) }; });
-  await essai('fin', async () => { const d = JSON.parse(await lire('https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=100')), L = (d.data || []).map(x => [+x.fundingTime, +x.realizedRate || +x.fundingRate]).filter(x => isFinite(x[1])).sort((a, b) => a[0] - b[0]);
+  essai('fin', async () => { const d = JSON.parse(await lire('https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=100')), L = (d.data || []).map(x => [+x.fundingTime, +x.realizedRate || +x.fundingRate]).filter(x => isFinite(x[1])).sort((a, b) => a[0] - b[0]);
     if(L.length < 20) throw new Error('OKX : trop peu de relevés'); return { pts: L.map(([t, r]) => [new Date(t).toISOString().slice(0, 16), +(r*100).toFixed(5)]) }; }, 6);
-  await essai('dom', async p => { const d = JSON.parse(await lire('https://api.coingecko.com/api/v3/global')).data, b = d && d.market_cap_percentage && d.market_cap_percentage.btc; if(!(b > 0)) throw new Error('CoinGecko : part du Bitcoin absente');
+  essai('dom', async p => { const d = JSON.parse(await lire('https://api.coingecko.com/api/v3/global')).data, b = d && d.market_cap_percentage && d.market_cap_percentage.btc; if(!(b > 0)) throw new Error('CoinGecko : part du Bitcoin absente');
     const hist = { ...((p && p.hist) || {}) }; hist[new Date().toISOString().slice(0, 10)] = +b.toFixed(2); return { hist: garder(hist, 1100), stable: d.market_cap_percentage.usdt != null ? +(d.market_cap_percentage.usdt + (d.market_cap_percentage.usdc || 0)).toFixed(2) : null }; }, 12);
   // 30/10 : liquidations sur le Bitcoin (OKX ne donne que les dernières 24 h : le robot additionne jour par jour, à chaque passage)
-  await essai('liq', async p => liqReleve(p), 0.2);
+  essai('liq', async p => liqReleve(p), 0.2);
   // 30/10 : ton des communiqués de la Fed et de la BCE (mots qui poussent vers des taux plus hauts ou plus bas), relu toutes les 6 h
-  await essai('ton', async p => tonReleve(p), o.ton && o.ton.plein !== true ? 0.2 : 6); // tant que l'historique n'est pas complet : à chaque passage
+  essai('ton', async p => tonReleve(p), o.ton && o.ton.plein !== true ? 0.2 : 6); // tant que l'historique n'est pas complet : à chaque passage
   // 11/11 : grandes annonces de la semaine (États-Unis, zone euro) avec le chiffre attendu par les économistes et le précédent
-  await essai('cal', async p => calReleve(p), 6);
+  essai('cal', async p => calReleve(p), 6);
   // 11/11 : activité réelle (onglet 🏭) : avions en vol à chaque passage (pas d'historique gratuit : il se construit), électricité
-  await essai('avions', async p => avionsReleve(p), 0.33);
-  await essai('elec', async p => elecReleve(p), o.elec && o.elec.plein ? 5 : 0.33); // tant que l'historique n'est pas rattrapé : à chaque passage
+  essai('avions', async p => avionsReleve(p), 0.33);
+  essai('elec', async p => elecReleve(p), o.elec && o.elec.plein ? 5 : 0.33); // tant que l'historique n'est pas rattrapé : à chaque passage
   // 11/11 (soir) : ventes à découvert (FINRA, chaque séance ; historique rattrapé sur 1 an) et plus grandes fortunes (Forbes, en direct)
-  await essai('short', async p => shortReleve(p), o.short && o.short.plein ? 6 : 0.33);
+  essai('short', async p => shortReleve(p), o.short && o.short.plein ? 6 : 0.33);
   // 22/12 : enchères à 10 ans du Trésor américain (service officiel TreasuryDirect ; l'autre fichier officiel est arrêté depuis octobre)
-  await essai('ench', async p => enchReleve(p), 3);
-  await essai('fortunes', async p => fortunesReleve(p), 2);
-  await essai('lic', async p => licReleve(p), o.lic && o.lic.plein ? 12 : 0.33);
+  essai('ench', async p => enchReleve(p), 3);
+  essai('fortunes', async p => fortunesReleve(p), 2);
+  essai('lic', async p => licReleve(p), o.lic && o.lic.plein ? 12 : 0.33);
   // 17/11 : onglet 🏭, nouvelles mesures : niveau du Rhin, prix de l'électricité, vols en Europe, torchères des sites pétroliers
-  await essai('rhin', async p => rhinReleve(p), 6);
-  await essai('prix', async p => prixReleve(p), o.prix && o.prix.plein ? 6 : 0.33);
-  await essai('euro', async p => euroReleve(p), o.euro && o.euro.plein ? 20 : 0.33);
-  await essai('feux', async p => feuxReleve(p), 12);
+  essai('rhin', async p => rhinReleve(p), 6);
+  essai('prix', async p => prixReleve(p), o.prix && o.prix.plein ? 6 : 0.33);
+  essai('euro', async p => euroReleve(p), o.euro && o.euro.plein ? 20 : 0.33);
+  essai('feux', async p => feuxReleve(p), 12);
+  const lies = file.filter(x => x[0] === 'elec' || x[0] === 'prix'), libres = file.filter(x => !lies.includes(x));
+  await Promise.all([(async () => { for(const x of lies) await faire(x); })(), ...[1, 2, 3].map(async () => { while(libres.length) await faire(libres.shift()); })]);
   return { o, err };
 }
 export function enchLire(J, p){ const H = {}; ((p && p.L) || []).forEach(x => { H[x.d] = x; }); let n = 0;
